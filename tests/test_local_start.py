@@ -149,6 +149,27 @@ class LocalStartTests(unittest.TestCase):
         self.assertNotIn("ARG:--issue-bootstrap-claim", result.stdout)
         self.assertNotIn("ARG:--mi-config", result.stdout)
 
+    def test_isolated_native_ports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fake = Path(temp) / "fake-python"
+            fake.write_text('#!/bin/sh\nprintf "ARG:%s\\n" "$@"\n', encoding="utf-8")
+            fake.chmod(0o700)
+            env = {"HOME": temp, "XDG_DATA_HOME": temp, "FOUNDRY_NATIVE_HTTP_PORT": "28887",
+                   "FOUNDRY_NATIVE_WORKER_PORT": "28890"}
+            command = ["/bin/sh", str(SCRIPT), str(fake)]
+            result = subprocess.run(command, env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("http://127.0.0.1:28887/admin", result.stdout)
+            self.assertIn("ARG:127.0.0.1\nARG:--port\nARG:28887\n", result.stdout)
+            self.assertIn("ARG:127.0.0.1\nARG:--worker-listen-port\nARG:28890\n", result.stdout)
+            for variable, value in (("HTTP", ""), ("HTTP", "65536"), ("HTTP", "0"),
+                                    ("WORKER", "--help"), ("WORKER", "28887")):
+                with self.subTest(variable=variable, value=value):
+                    result = subprocess.run(command, env={**env, f"FOUNDRY_NATIVE_{variable}_PORT": value},
+                                            text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertNotIn("ARG:", result.stdout)
+
     def test_bootstrap_requires_terminal_and_existing_store_then_delegates(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

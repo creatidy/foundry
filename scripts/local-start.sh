@@ -29,6 +29,22 @@ if [ "${2:-}" = --bootstrap ]; then
     fi
     exec "$1" -m scarcity_router.control_server --data-dir "$data_dir" --issue-bootstrap-claim
 fi
+http_port=${FOUNDRY_NATIVE_HTTP_PORT-8787}
+worker_port=${FOUNDRY_NATIVE_WORKER_PORT-8790}
+for port in "$http_port" "$worker_port"; do
+    case $port in
+        ''|0*|*[!0-9]*|??????*) valid=false ;;
+        *) valid=true ;;
+    esac
+    if [ "$valid" = false ] || [ "$port" -gt 65535 ]; then
+        printf '%s\n' 'Native HTTP and worker ports must be decimal integers from 1 to 65535.' >&2
+        exit 2
+    fi
+done
+if [ "$http_port" = "$worker_port" ]; then
+    printf '%s\n' 'Native HTTP and worker ports must be distinct.' >&2
+    exit 2
+fi
 mi_dir=${FOUNDRY_MI_DIR:-}
 mi_digest=${FOUNDRY_MI_SHA256:-}
 if [ -n "${FOUNDRY_MI_IMAGE_ID:-}" ]; then
@@ -44,9 +60,9 @@ if [ -n "$mi_dir" ] || [ -n "$mi_digest" ]; then
     "$1" -B "$script_dir/local_runtime.py" --native-mi-check
     set -- "$1" --mi-config "$mi_dir/trust.json"
 fi
-printf 'Starting SR for http://127.0.0.1:8787/admin\nSR data directory: %s\n' "$data_dir"
+printf 'Starting SR for http://127.0.0.1:%s/admin\nSR data directory: %s\n' "$http_port" "$data_dir"
 printf '%s\n' 'SR reports when it is listening; press Ctrl-C to stop.'
 python=$1
 shift
-exec "$python" -m scarcity_router.control_server --host 127.0.0.1 --port 8787 --data-dir "$data_dir" \
-    --worker-listen-host 127.0.0.1 --worker-listen-port 8790 "$@"
+exec "$python" -m scarcity_router.control_server --host 127.0.0.1 --port "$http_port" --data-dir "$data_dir" \
+    --worker-listen-host 127.0.0.1 --worker-listen-port "$worker_port" "$@"

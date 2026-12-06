@@ -10,6 +10,14 @@ Start on one trusted machine with **`make up` for Docker**, or **`make install` 
 
 Advanced and distributed deployments require explicitly selected verified TLS with operator-managed certificates; startup never silently falls back to HTTP. The experimental Windows certificate-import proposal in [PR #14](https://forgejo.creatidy.com/Creatidy/foundry/pulls/14) is superseded as default onboarding, not integrated. See the [deployment matrix and security conditions](docs/architecture.md#target-deployment-topology).
 
+## Develop Foundry
+
+In Kilo, [`/loop`](.kilo/command/loop.md) runs the Foundry development workflow.
+Use `/loop 31` (or its canonical Forgejo issue URL) for one issue, or `/loop`
+without arguments for the eligible Foundry queue. The command works through
+ordinary reviewed PRs to `develop`; it is not a Foundry runtime feature and
+does not authorize deploying or publishing pilot output.
+
 ## Run one integrated issue task
 
 `make issue-work` runs one read-only Forgejo issue summary without Kilo or

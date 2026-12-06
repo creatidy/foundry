@@ -30,6 +30,9 @@ class AcceptedRevisionsTests(unittest.TestCase):
         self.assertIn("5bd4fa4d65028b46455f63726c2dda7b8e3ca341", runtime.ACCEPTED)
         self.assertIn("dc74c0f015551f075bc45ee15bdb0cf0705c91b5", runtime.ACCEPTED)
 
+    def test_merged_compact_revision_is_accepted(self):
+        self.assertIn("87bc785f4c55094b6e081e60b6c336d1f554753f", runtime.ACCEPTED)
+
 
 class LocalRuntimeTests(unittest.TestCase):
     def setUp(self):

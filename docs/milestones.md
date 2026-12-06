@@ -45,3 +45,96 @@ Do not treat a documentation-only plan or synthetic fixture as a deployed integr
 - [ ] Define pinned release bill of materials, supported upgrades, rollbacks, back-ups and recovery.
 
 Individual product issues are not made ineligible merely because a downstream Foundry acceptance milestone is unfinished. Explicit owner authorization and canonical producer evidence control acceptance.
+
+## Issue #31 pilot preflight (2026-12-06)
+
+**Blocked before execution.** [Foundry #31](https://forgejo.creatidy.com/Creatidy/foundry/issues/31)
+requires a Console-configured, scoped Kilo launch and automatic confirmation of
+the target used by that run. Closed upstream issues do not establish that path.
+
+- [Console #56 / PR #57 receipt](https://forgejo.creatidy.com/Creatidy/creatidy-console/issues/56#issuecomment-25362):
+  canonical `develop` at `744a459fa0dc85c798e8c843608320382920c8eb` provides an
+  authenticated, persistent profile with an operator-entered model ID. It does
+  not connect producers, hand off to Kilo, present task-fit advice, or confirm
+  the target for a run. The profile is not an execution grant.
+- [SR #281 / PR #282](https://forgejo.creatidy.com/Creatidy/scarcity-router/pulls/282):
+  merged at `87bc785f4c55094b6e081e60b6c336d1f554753f`. Historical ROG tests used
+  Linux Kilo CLI 7.8.40, SR 0.1.0 at `3d9f5888c8595a48c6b7741ef7dc1ddd0408fd6f`,
+  and Strata Terminal 0.1.75.2 for streaming and a tool/result round trip.
+  The scoped observer accepts the Chat Completions response ID; stock Kilo TUI
+  does not deliver it to Console. Foundry's native and Compose pin
+  `f23ac3569066e359bc0f7045631436a1eab64a6d` predates the merged change.
+- [MI #60 completion](https://forgejo.creatidy.com/Creatidy/model-intelligence/issues/60#issuecomment-25378):
+  merged at `0110f381a43492246832078ec7ebfc750cf0fad2`. Offline advice supports
+  a supervised small coding trial. One direct Strata probe used 4,425 uncached
+  prompt tokens; that is neither a context ceiling nor an SR-traversing sample.
+  Historical SR observations are separate; SR admission and Console adoption
+  were not established by that work.
+
+Read-only reproduction on ROG WSL2 (`6.18.58.1-microsoft-standard-WSL2`), from
+Foundry `cd16cae6a29e38162c7595d52048a835408b1afa`:
+
+```sh
+hostname
+uname -sr
+git rev-parse HEAD
+ss -ltn
+make runtime-check
+git -C ../scarcity-router merge-base f23ac3569066e359bc0f7045631436a1eab64a6d 87bc785f4c55094b6e081e60b6c336d1f554753f
+```
+
+`make runtime-check` rejected both discovered SR installations as outside the
+inspected revision set; the merge base was the old Foundry pin. Loopback ports
+8080, 8787/8790 and 18887/18890 were already listening; listener presence alone
+does not identify the model, grant, or readiness. `make kilo` is a standalone
+SR setup, `make first-run` is direct-provider diagnostics, and `make issue-work`
+is a different Kernel workflow. None substitutes for the missing handoff.
+
+To resume, verify a supported Console-to-Kilo launch with repository-scoped
+Forgejo access and automatic response-ID correlation to the scoped SR observer.
+Install an inspected compatible Foundry/SR pair in separate state and on unused
+loopback ports. Verify the Compact-only route and expose MI advice or its exact
+limits in Console before attempting the local patch and its focused checks.
+
+### Native Router increment
+
+Foundry can use the inspected SR `87bc785f4c55094b6e081e60b6c336d1f554753f`
+checkout explicitly. This does not update the default install or Compose pin.
+Use a retained checkout at the exact revision above, with SR installed from
+that checkout into its local `.venv` (see the README runtime discovery rules).
+For a separate native instance, choose two unused loopback ports and keep the
+private state directory, runtime checkout and ports dedicated to this run:
+
+```sh
+(
+    pilot_dir=$(mktemp -d) && [ -n "$pilot_dir" ] || exit 1
+    export HOME="$pilot_dir" XDG_CONFIG_HOME="$pilot_dir/config" XDG_DATA_HOME="$pilot_dir/data"
+    export FOUNDRY_SR_CHECKOUT=/absolute/inspected/scarcity-router
+    export FOUNDRY_NATIVE_HTTP_PORT=28887 FOUNDRY_NATIVE_WORKER_PORT=28890
+    runtime=$(make runtime-check) || exit 1
+    printf '%s\n' "$runtime" | grep -Fx 'SR revision: 87bc785f4c55094b6e081e60b6c336d1f554753f' || exit 1
+    make start
+)
+```
+
+The subshell keeps the overrides out of your current shell. The ports change only the
+native listeners, not the data directory; choosing separate ports alone does
+not isolate state. From a second terminal run:
+
+```sh
+curl --fail --max-time 2 http://127.0.0.1:28887/healthz
+nc -z -w 2 127.0.0.1 28890
+```
+
+Stop the foreground process with Ctrl-C; neither port should appear in
+`ss -ltn` afterward. On ROG WSL2, an isolated launch
+of SR 0.1.0 at the exact revision above returned HTTP 200 on an unused loopback
+port and accepted a TCP connection on its separate worker port. Both ports
+closed after SIGINT; temporary state was removed. No admin claim, profile,
+grant, model request, Console patch or deployment change was made.
+
+This verifies native startup and cleanup, not the Console workflow. For a
+future run, keep a list of its dedicated processes, state paths, ports and
+grants. On rollback stop only those processes, revoke only those grants, retain
+the requested patch and sanitized evidence, and remove only the explicitly
+identified pilot state. Do not touch existing services, volumes or credentials.

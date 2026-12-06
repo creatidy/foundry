@@ -2,10 +2,27 @@
 COMPOSE := docker compose $(if $(wildcard .env),--env-file .env) -f compose.yaml
 .DEFAULT_GOAL := start
 
-.PHONY: install start bootstrap runtime-check config preflight tls-check build up tls-up down ps logs local-tls-init local-tls-up
+.PHONY: install first-run issue-work kilo mi-advice strata-models start bootstrap runtime-check config preflight tls-check build up tls-up down ps logs local-tls-init local-tls-up
 
 export LOCAL_TLS_PROJECT LOCAL_TLS_ADOPT_PROJECT FOUNDRY_MI_DIR FOUNDRY_MI_SHA256 FOUNDRY_MI_IMAGE_ID
 export FOUNDRY_SR_CHECKOUT
+export ISSUE FOUNDRY_ROUTER_ORIGIN FOUNDRY_WORK_DIR FOUNDRY_KERNEL_PYTHON
+export MODEL MINIMUM_CONTEXT
+
+first-run:
+	@python3 scripts/first_run.py
+
+kilo:
+	@python3 scripts/router_kilo.py
+
+mi-advice:
+	@python3 scripts/router_kilo.py --advice
+
+strata-models:
+	@python3 scripts/router_kilo.py --strata-models
+
+issue-work:
+	@"$${FOUNDRY_KERNEL_PYTHON:-python3}" -I scripts/issue_work.py
 
 install:
 	@python3 scripts/local_runtime.py --install

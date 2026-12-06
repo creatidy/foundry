@@ -450,6 +450,7 @@ class StartupDispatchAndTLSTests(unittest.TestCase):
         self.assertIn("    image: ${FOUNDRY_ROUTER_IMAGE:-" + DEFAULT_IMAGE + "}\n", compose)
         self.assertIn("    stop_signal: SIGINT\n", compose)
         self.assertNotIn("stop_grace_period:", compose)
+        compose = compose.replace("${FOUNDRY_CONTAINER_ROUTER_PORT:-8787}", "8787")
         command = compose.split("    command:\n", 1)[1].split("    environment:\n", 1)[0]
         self.assertEqual(LOCAL_COMMAND, [line.strip()[2:] for line in command.splitlines()])
         self.assertIn("SR_HEALTHCHECK_URL: http://127.0.0.1:8787/healthz", compose)

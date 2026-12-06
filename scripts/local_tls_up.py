@@ -212,8 +212,8 @@ def test_override(project, token, command, volume_name=None):
     }
 
 
-def check_test_ownership(project, token):
-    """Do not let test-only adoption take over another project's resources."""
+def check_test_ownership(project, token, *, label_key="org.creatidy.foundry.test-run"):
+    """Require both the project and run labels before reusing resources."""
     volumes = set()
     for kind in ("container", "network", "volume"):
         base = ["docker", kind, "ls", "--quiet"]
@@ -225,7 +225,7 @@ def check_test_ownership(project, token):
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
             return set(result.stdout.decode().splitlines())
         project_ids = listed("com.docker.compose.project=" + project)
-        run_ids = listed("org.creatidy.foundry.test-run=" + token)
+        run_ids = listed(label_key + "=" + token)
         if project_ids != run_ids or len(project_ids) > 8:
             raise ValueError("test ownership labels do not match")
         if kind == "volume":
@@ -237,7 +237,7 @@ def check_test_ownership(project, token):
             item = json.loads(result.stdout)[0]
             labels = item.get("Config", {}).get("Labels", {}) if kind == "container" else item.get("Labels", {})
             if (labels.get("com.docker.compose.project") != project or
-                    labels.get("org.creatidy.foundry.test-run") != token):
+                    labels.get(label_key) != token):
                 raise ValueError("unowned test resource")
     return volumes
 
@@ -338,12 +338,16 @@ def tls_config():
         return json.loads(result.stdout)
 
 
-def local_http_main():
+def local_http_main(*, setup_id=None):
     """Build the default source once, then start its resolved local image ID."""
     try:
         token = os.environ.get("FOUNDRY_TEST_RUN_ID", "")
         project = os.environ.get("LOCAL_TLS_PROJECT", "")
         adoption = os.environ.get("LOCAL_TLS_ADOPT_PROJECT", "")
+        if setup_id:
+            if token or not re.fullmatch(r"[0-9a-f]{32}", setup_id):
+                raise ValueError("invalid first-run project identity")
+            project = "foundry-first-" + setup_id
         if token:
             test_override(project, token, [])
             if (os.environ.get("FOUNDRY_TEST_AUTHORIZATION") != "disposable-linux-engine-approved" or
@@ -351,7 +355,9 @@ def local_http_main():
                 raise ValueError("test startup requires explicit project authorization")
         if any(os.environ.get(key) for key in ("TLS_DEST", "FOUNDRY_TLS_DIR", "FOUNDRY_ROUTER_HOST")):
             raise ValueError("TLS settings require explicit tls-up, not local HTTP")
-        base = ["docker", "compose"] + (["-p", project] if token else []) + (["--env-file", ".env"] if os.path.isfile(".env") else []) + ["-f", "compose.yaml"]
+        env_file = ["--env-file", "/dev/null"] if setup_id else (
+            ["--env-file", ".env"] if os.path.isfile(".env") else [])
+        base = ["docker", "compose"] + (["-p", project] if token or setup_id else []) + env_file + ["-f", "compose.yaml"]
         verify_test_engine()
         if any(tls_settings(base).values()):
             raise ValueError("effective Compose TLS settings require explicit tls-up")
@@ -359,8 +365,8 @@ def local_http_main():
         result = subprocess.run(base + ["config", "--format", "json"], check=True,
                                 capture_output=True, timeout=30)
         config = json.loads(result.stdout)
-        if token and (config["name"] != project or set(config["services"]) != {"router"}):
-            raise ValueError("unexpected test Compose project or services")
+        if (token or setup_id) and (config["name"] != project or set(config["services"]) != {"router"}):
+            raise ValueError("unexpected isolated Compose project or services")
         router = config["services"]["router"]
         if token and not re.fullmatch(r"sha256:[0-9a-f]{64}", router["image"]):
             raise ValueError("test startup requires an already verified immutable image")
@@ -371,7 +377,8 @@ def local_http_main():
         expected = os.environ.get("FOUNDRY_MI_IMAGE_ID", "")
         if mi_dir or digest or expected:
             validate_mi(mi_dir, digest)
-        if router["image"] == "foundry-sr-mi:f23ac35-local":
+        if router["image"] in ("foundry-sr-mi:f23ac35-local", "foundry-sr-mi:5bd4fa4-local",
+                                "foundry-first-router:5bd4fa4-local"):
             verify_test_engine()
             subprocess.run(base + ["build", "router"], check=True, timeout=900)
         verify_test_engine()
@@ -397,6 +404,19 @@ def local_http_main():
                  "target": "/run/foundry/mi/" + name, "read_only": True,
                  "bind": {"create_host_path": False}} for name in ("trust.json", "publication.json")])
         override = {"services": {"router": override}}
+        if setup_id:
+            key = "org.creatidy.foundry.first-run"
+            owned_volumes = check_test_ownership(project, setup_id, label_key=key)
+            expected_volume = config["volumes"]["router-data"]["name"]
+            if expected_volume not in owned_volumes:
+                result = subprocess.run(["docker", "volume", "ls", "--format", "{{.Name}}"],
+                                        check=True, capture_output=True, text=True, timeout=20)
+                if expected_volume in result.stdout.splitlines():
+                    raise ValueError("existing volume is not owned by first-run")
+            labels = {key: setup_id}
+            override["services"]["router"].update(labels=labels, restart="no")
+            override["networks"] = {"backend": {"labels": labels}}
+            override["volumes"] = {"router-data": {"labels": labels}}
         if token:
             apply_test_override(project, override, command)
         with tempfile.TemporaryDirectory(prefix="foundry-local-http-") as tmp:

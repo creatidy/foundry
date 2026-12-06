@@ -10,6 +10,103 @@ Start on one trusted machine with **`make up` for Docker**, or **`make install` 
 
 Advanced and distributed deployments require explicitly selected verified TLS with operator-managed certificates; startup never silently falls back to HTTP. The experimental Windows certificate-import proposal in [PR #14](https://forgejo.creatidy.com/Creatidy/foundry/pulls/14) is superseded as default onboarding, not integrated. See the [deployment matrix and security conditions](docs/architecture.md#target-deployment-topology).
 
+## Run one integrated issue task
+
+`make issue-work` runs one read-only Forgejo issue summary without Kilo or
+Console. Kernel admits the task, authorizes a single delivery, and retains
+the result as a local artifact. SR selects a target using the active MI
+publication, verifies the client-bound MI selection projection, then executes
+the exact pin without fallbacks. A finished attempt is not semantic review or
+acceptance of the summary. Nothing is written back to Forgejo.
+
+Once, in a new private environment (Python 3.12 and `uv`):
+
+```sh
+uv venv --python 3.12 "$HOME/.local/share/foundry-issue-runtime"
+uv pip install --python "$HOME/.local/share/foundry-issue-runtime/bin/python" \
+  'creatidy-kernel @ git+https://forgejo.creatidy.com/Creatidy/creatidy-kernel.git@76572ccf817f17e2ef95063536cf4a5357c62e32'
+```
+
+Use a provisioned SR with an [active matching MI publication](#opt-in-mi)
+and an eligible executor. Supply a dedicated `FOUNDRY_SR_INFERENCE_KEY` via a
+trusted secret mechanism and `FORGEJO_ACCESS_TOKEN` only for private issues.
+`FOUNDRY_RUN_ISSUE=1` explicitly authorizes sending the issue title and bounded
+body excerpt to the SR-selected model. It may consume the configured model's
+quota or incur charges; do not use it with a paid route unless authorized.
+
+```sh
+FOUNDRY_KERNEL_PYTHON="$HOME/.local/share/foundry-issue-runtime/bin/python" \
+FOUNDRY_ROUTER_ORIGIN=http://127.0.0.1:8787 FOUNDRY_RUN_ISSUE=1 \
+make issue-work ISSUE=https://forgejo.creatidy.com/Creatidy/foundry/issues/1
+```
+
+The output includes the summary, Kernel store path and SR request identity.
+Treat the local result as private issue data. The `mi_selection` reference is
+for selection, not the execution receipt. At the pinned SR revision a normal
+inference client cannot retrieve the executed-target and MI execution receipt
+by request ID; the isolated rehearsal verifies both from the disposable SR
+store. This workflow does not open a running Router's database.
+
+## Optional Kilo Connectivity Setup
+
+For development **through Scarcity Router**, run `make kilo` in the Foundry
+checkout. It discovers the Linux CLI (including the VS Code WSL bundle), asks
+for a dedicated Router inference key if one is not supplied as
+`FOUNDRY_SR_INFERENCE_KEY`, and lists the client's logical models. The isolated
+Kilo profile has SR as its only provider. The default SR origin is
+`http://127.0.0.1:18887`; set `FOUNDRY_ROUTER_ORIGIN` for another provisioned SR.
+
+- `make strata-models` checks whether Strata on `127.0.0.1:8080` advertises Qwen4
+  Compact and Balanced. It sends no prompt and does not change model registration.
+- `make kilo MODEL=qwen4-compact` selects Compact by its exact upstream model
+  ID, **only if authorized SR discovery lists it**. It never falls back to
+  calling Strata directly. Strata is not Ollama. On the pinned SR, the
+  `generic-openai` provider expects an origin reachable by SR. A Compose
+  container's loopback is not WSL loopback. The preset requires compatibility
+  evidence for feature-bearing requests; `/v1/models` does not prove streaming
+  or tool use. MI needs a separate matching publication and binding.
+- `make mi-advice MINIMUM_CONTEXT=4096` asks SR for a short text-task
+  recommendation and verifies the returned MI projection. It runs no inference
+  and does not claim that a particular Qwen variant is covered.
+
+These commands are a terminal entry point, not yet actions in Creatidy Console.
+They do not change global Kilo configuration or provision SR clients or sources.
+
+### Direct login diagnostic
+
+This setup tests direct Kilo connectivity only. It is not the integrated
+Foundry workflow and does not exercise SR routing, MI or Kernel.
+
+In a private Linux/WSL terminal, run **`make first-run`**. The terminal is the
+setup entry point; no Console service is required. It starts the canonical
+Compose Router in its own project and data volume, with admin at
+`http://127.0.0.1:18887/admin` and a separate worker listener on `18890`. It
+does not adopt the `make up` project, activate MI, or bootstrap an SR owner.
+
+1. **Connect OpenAI/Codex.** Use Kilo's own ChatGPT device login or explicitly
+   choose the separately billed OpenAI Platform API key. Finish login directly
+   with Kilo/OpenAI. Pick an available `openai/...` model in step 2. This first
+   use runs Kilo directly against OpenAI, not through an SR worker. A login in
+   the ordinary Codex profile is not used.
+2. **Connect Forgejo.** Choose the repository at `forgejo.creatidy.com`, then use
+   the displayed owner-only handoff to supply a new, repository-selected read
+   token. Foundry generates the stdio client configuration. The token is not
+   written to JSON or saved by Foundry; supply it again in a new terminal.
+3. **Open isolated Kilo.** The launcher uses the Linux Kilo CLI (including the
+   WSL extension's bundled binary) with private HOME/XDG directories and a
+   separate workspace for the selected repository, without cloning it. Run
+   `/foundry-smoke`, then `/foundry-issue <existing-number>` and approve only
+   the issue read. A reply on the selected model and an actual successful issue
+   tool call, not Router health or a generated profile, establish usability.
+
+`q` pauses the wizard; run the same command to resume. State defaults to
+`$XDG_STATE_HOME/foundry-first-run` or `~/.local/state/foundry-first-run`.
+For isolation use an explicit private `FOUNDRY_SETUP_DIR` and, if needed,
+`FOUNDRY_SETUP_ROUTER_PORT` / `FOUNDRY_SETUP_WORKER_PORT`. To stop that Router
+without resetting it, use `docker compose -p <project printed by first-run> stop router`.
+The wizard does not edit the existing Kilo or VS Code profile. Profile separation
+is not an OS sandbox. Connecting the bundled **CLI** does not sign in the IDE panel.
+
 ## Local Docker startup
 
 From the Foundry checkout, with Docker Engine/Compose, GNU Make and Python 3 available:

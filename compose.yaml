@@ -13,15 +13,15 @@ services:
       dockerfile: Dockerfile.mi
     command:
       - --host=0.0.0.0
-      - --port=8787
+      - --port=${FOUNDRY_CONTAINER_ROUTER_PORT:-8787}
       - --data-dir=/data
       - --local-container-http
       - --worker-listen-host=0.0.0.0
       - --worker-listen-port=8790
     environment:
-      SR_HEALTHCHECK_URL: http://127.0.0.1:8787/healthz
+      SR_HEALTHCHECK_URL: http://127.0.0.1:${FOUNDRY_CONTAINER_ROUTER_PORT:-8787}/healthz
     ports:
-      - "127.0.0.1:${FOUNDRY_ROUTER_PORT:-8787}:8787"
+      - "127.0.0.1:${FOUNDRY_ROUTER_PORT:-8787}:${FOUNDRY_CONTAINER_ROUTER_PORT:-8787}"
       - "127.0.0.1:${FOUNDRY_WORKER_PORT:-8790}:8790"
     volumes:
       - router-data:/data

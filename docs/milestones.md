@@ -106,16 +106,18 @@ For a separate native instance, choose two unused loopback ports and keep the
 private state directory, runtime checkout and ports dedicated to this run:
 
 ```sh
-pilot_dir=$(mktemp -d)
-export HOME="$pilot_dir" XDG_CONFIG_HOME="$pilot_dir/config" XDG_DATA_HOME="$pilot_dir/data"
-export FOUNDRY_SR_CHECKOUT=/absolute/inspected/scarcity-router
-export FOUNDRY_NATIVE_HTTP_PORT=28887 FOUNDRY_NATIVE_WORKER_PORT=28890
-make runtime-check
-# Proceed only if the printed SR revision is 87bc785f4c55094b6e081e60b6c336d1f554753f.
-make start
+(
+    pilot_dir=$(mktemp -d) && [ -n "$pilot_dir" ] || exit 1
+    export HOME="$pilot_dir" XDG_CONFIG_HOME="$pilot_dir/config" XDG_DATA_HOME="$pilot_dir/data"
+    export FOUNDRY_SR_CHECKOUT=/absolute/inspected/scarcity-router
+    export FOUNDRY_NATIVE_HTTP_PORT=28887 FOUNDRY_NATIVE_WORKER_PORT=28890
+    runtime=$(make runtime-check) || exit 1
+    printf '%s\n' "$runtime" | grep -Fx 'SR revision: 87bc785f4c55094b6e081e60b6c336d1f554753f' || exit 1
+    make start
+)
 ```
 
-Run the above in a subshell or a dedicated terminal. The ports change only the
+The subshell keeps the overrides out of your current shell. The ports change only the
 native listeners, not the data directory; choosing separate ports alone does
 not isolate state. From a second terminal run:
 

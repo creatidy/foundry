@@ -62,7 +62,7 @@ checkout. It discovers the Linux CLI (including the VS Code WSL bundle), asks
 for a dedicated Router inference key if one is not supplied as
 `FOUNDRY_SR_INFERENCE_KEY`, and lists the client's logical models. The isolated
 Kilo profile has SR as its only provider. The default SR origin is
-`http://127.0.0.1:18887`; set `FOUNDRY_ROUTER_ORIGIN` for another provisioned SR.
+`http://127.0.0.1:8787`; set `FOUNDRY_ROUTER_ORIGIN` for another provisioned SR.
 
 - `make strata-models` checks whether Strata on `127.0.0.1:8080` advertises Qwen4
   Compact and Balanced. It sends no prompt and does not change model registration.
@@ -73,6 +73,18 @@ Kilo profile has SR as its only provider. The default SR origin is
   container's loopback is not WSL loopback. The preset requires compatibility
   evidence for feature-bearing requests; `/v1/models` does not prove streaming
   or tool use. MI needs a separate matching publication and binding.
+- `make kilo MODEL=strata-compact` explicitly targets the registered local
+  `strata-compact` resource even before logical-model adoption. Reuse an
+  inference key scoped to the local Strata route. The launcher checks the key
+  without inference; Router still enforces admission when a prompt is sent.
+  For an existing native Router using the `strata-local` endpoint on port
+  8080, stop that Router and run
+  `<Router Python> -IB scripts/refresh_strata_limits.py <Router data directory>`
+  before restarting it with the same state. The command refuses to run on
+  active state, reads the exact Compact model's advertised limits, and makes
+  a private backup before changing the configuration. Repeat after changing
+  the model's serving configuration. Discovery does not qualify reasoning
+  levels or prove generation at the advertised ceiling.
 - `make mi-advice MINIMUM_CONTEXT=4096` asks SR for a short text-task
   recommendation and verifies the returned MI projection. It runs no inference
   and does not claim that a particular Qwen variant is covered.
@@ -164,7 +176,7 @@ This is an offline compatibility/provenance check under a trusted operator-contr
 
 ### Install SR if absent
 
-`make install` uses Git and uv to install the inspected SR pin `f23ac3569066e359bc0f7045631436a1eab64a6d` from a retained checkout into `.foundry-sr/.venv` under this Foundry checkout. It may download Python 3.12 and unlocked build/runtime dependencies. It does not start SR, open its data, install global commands or replace standalone SR. If `.foundry-sr` already exists, Foundry verifies it against the current install pin and never replaces it automatically. A managed runtime at a previous pin is refused by `make install` and by default discovery, even if that revision is still accepted for separately maintained runtimes. To prepare the current runtime after a pin change or interrupted install, stop any server using it, inspect and move aside `.foundry-sr`, then run `make install`. That directory contains the runtime, not the SR server or worker state. Reinstalling the runtime is not a data recovery or data upgrade procedure. For a separately maintained runtime, follow SR's [standalone installation](https://forgejo.creatidy.com/Creatidy/scarcity-router/src/commit/f23ac3569066e359bc0f7045631436a1eab64a6d/README.md#quick-start) and keep its inspected source for discovery.
+`make install` uses Git and uv to install the inspected SR pin `87bc785f4c55094b6e081e60b6c336d1f554753f` from a retained checkout into `.foundry-sr/.venv` under this Foundry checkout. It may download Python 3.12 and unlocked build/runtime dependencies. It does not start SR, open its data, install global commands or replace standalone SR. If `.foundry-sr` already exists, Foundry verifies it against the current install pin and never replaces it automatically. A managed runtime at a previous pin is refused by `make install` and by default discovery, even if that revision is still accepted for separately maintained runtimes. To prepare the current runtime after a pin change or interrupted install, stop any server using it, inspect and move aside `.foundry-sr`, then run `make install`. That directory contains the runtime, not the SR server or worker state. Reinstalling the runtime is not a data recovery or data upgrade procedure. For a separately maintained runtime, follow SR's [standalone installation](https://forgejo.creatidy.com/Creatidy/scarcity-router/src/commit/87bc785f4c55094b6e081e60b6c336d1f554753f/README.md#quick-start) and keep its inspected source for discovery.
 
 ### State and onboarding
 
@@ -271,7 +283,7 @@ The HTTP listener serves admin/control and inference together; the worker protoc
 
 ## Opt-In MI
 
-The default `Dockerfile.mi` builds the composed server from canonical SR commit `f23ac3569066e359bc0f7045631436a1eab64a6d` with SR's MI dependency pinned to canonical MI commit `d65891668b7e79f7b666c021f02a1b4bf8c4ca9c`. It checks both commit identities during the build. Installing the MI dependency does not activate a publication: `make up` needs no MI inputs for ordinary use. The base image, OS packages and other Python dependencies are not locked; this is not a reproducible or released image. The stock upstream SR Dockerfile does not install MI. Earlier image evidence applies only to the revisions tested.
+The default `Dockerfile.mi` builds the composed server from canonical SR commit `87bc785f4c55094b6e081e60b6c336d1f554753f` with SR's MI dependency pinned to canonical MI commit `d65891668b7e79f7b666c021f02a1b4bf8c4ca9c`. It checks both commit identities during the build. Installing the MI dependency does not activate a publication: `make up` needs no MI inputs for ordinary use. The base image, OS packages and other Python dependencies are not locked; this is not a reproducible or released image. The stock upstream SR Dockerfile does not install MI. Earlier image evidence applies only to the revisions tested.
 
 Prepare a separate operator-owned absolute directory under an operator-owned mode `0700` parent, following the same protected ancestry rules as the local leaf. The MI directory must be mode `0750`, owned by the operator's UID and primary GID, with exactly named `trust.json` and `publication.json` regular, single-link files owned by that UID/GID and mode `0640`; symlinks and ACLs are refused. Create a valid SR `--mi-config` document with its `publication` set to `/run/foundry/mi/publication.json`, and independently review its reference, scope and exact model bindings against the actual publication and SR catalog. The complete strict schema is defined by SR's `scarcity_router/mi_server_config.py`; the upstream `tests/test_mi_server_config.py` and `tests/test_mi_consumer.py` provide synthetic examples, not real model facts. Do not derive trust merely from an unverified publication.
 

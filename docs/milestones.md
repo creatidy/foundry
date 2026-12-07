@@ -138,3 +138,30 @@ future run, keep a list of its dedicated processes, state paths, ports and
 grants. On rollback stop only those processes, revoke only those grants, retain
 the requested patch and sanitized evidence, and remove only the explicitly
 identified pilot state. Do not touch existing services, volumes or credentials.
+
+## Manual local acceptance (2026-12-07)
+
+The operator reported a successful inference on public Foundry issue #5 through
+the Router visible at `127.0.0.1:8787` on ROG WSL2 (SR `87bc785`, Strata Qwen4
+Compact). The response did not meet the Polish-language requirement. This
+confirms the real inference path, not output quality or the Console, Kilo,
+Kernel or MI workflows.
+
+The operator found the manual setup too complex, especially pasting authorization
+JSON. For guided setup, selecting a model should be enough for Foundry to request
+a scoped client grant from Router. Keep the scope visible without exposing JSON
+as a required input, and keep paid fallback off for this local path.
+
+### Kilo CLI follow-up
+
+- [ ] Make thinking-level selection work in Kilo CLI through the installed
+  Router and Strata Compact, with the same supported choices as the direct
+  Strata connection. Verify that changing the level reaches Strata and that
+  it still works after a tool call. Do not list levels that the route cannot use.
+- [ ] Complete a standard Kilo coding turn through Router, including the
+  request after a tool result. On ROG with Kilo 7.8.40 and SR `87bc785`, the
+  first request started and Kilo proceeded to a tool call. Router rejected
+  the follow-up with `unknown_parameter` at `messages[2].reasoning_content`.
+  Router emits that field in assistant responses but its inbound message
+  parser rejects it when Kilo sends the assistant history back. Cover that
+  round trip without dropping tool results or weakening unknown-field checks.

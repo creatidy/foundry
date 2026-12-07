@@ -11,6 +11,18 @@ import router_kilo
 
 
 class RouterKiloTests(unittest.TestCase):
+    def test_explicit_compact_uses_visible_router_and_never_uses_an_alias(self):
+        with patch.dict(os.environ, {"FOUNDRY_SR_INFERENCE_KEY": "test"}, clear=True), \
+                patch.object(router_kilo, "binary", return_value="/bin/kilo"), \
+                patch.object(router_kilo, "setup_directory", return_value=Path("/unused")), \
+                patch.object(router_kilo, "request_json", return_value={"data": []}) as request, \
+                patch.object(router_kilo, "launch", return_value=0) as launch:
+            self.assertEqual(router_kilo.main(["--model", "strata-compact"]), 0)
+            request.assert_called_once_with("http://127.0.0.1:8787/v1/models", token="test",
+                                            stage="SR model discovery")
+            launch.assert_called_once_with("/bin/kilo", Path("/unused"), "http://127.0.0.1:8787", "test",
+                                           router_kilo.COMPACT_PIN)
+
     def test_only_discovered_logical_models_are_selectable(self):
         response = {"data": [
             {"id": "chat", "x_scarcity_router": {"kind": "routing_alias"}},
@@ -37,6 +49,18 @@ class RouterKiloTests(unittest.TestCase):
             self.assertNotIn("synthetic", text)
             self.assertNotIn("OPENAI_API_KEY", env)
             self.assertNotIn("KILO_CONFIG_CONTENT", env)
+
+    def test_compact_launch_preserves_standard_agent_and_model_limits(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(router_kilo.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            router_kilo.launch("/bin/kilo", Path(root), "http://127.0.0.1:8787", "test", router_kilo.COMPACT_PIN)
+            config_dir = Path(run.call_args.kwargs["env"]["XDG_CONFIG_HOME"])
+            config = json.loads((config_dir / "kilo/kilo.json").read_text())
+            model = config["provider"]["foundry-sr"]["models"][router_kilo.COMPACT_PIN]
+            self.assertEqual(model, {"name": "Qwen4 Compact"})
+            self.assertNotIn("default_agent", config)
+            self.assertNotIn("agent", config)
+            self.assertEqual(config["permission"]["bash"], "ask")
 
 
 if __name__ == "__main__":

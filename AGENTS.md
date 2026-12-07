@@ -46,6 +46,32 @@ orchestrator, model selector, facts producer or shared authority database.
 
 ## Architecture choices
 
+- Optimize for operator convenience. Before asking the user to run a workflow,
+  verify the actual target and its current state. Give one short, complete path:
+  exact URL or command, prerequisites, where to obtain any required credential
+  privately, and what success looks like. Do the safe checks yourself rather
+  than making the user discover missing steps one at a time. If the user wants
+  to test a real example personally, do not substitute a synthetic run or run
+  the real action on their behalf.
+- For an operator's test of their installation, use the same Router instance
+  and durable state that they see in the administration UI. Do not silently
+  start a second Router or count it as evidence for the visible installation.
+  An isolated engineering test is a separate scope, not a workaround for a
+  missing capability in the user's instance.
+- Before product acceptance, verify the running component revisions against the
+  current canonical sources for the chosen integration. Do not present an older
+  installed artifact or a historical regression fixture as current acceptance.
+- Treat the installation as ready for real work only when guided setup connects
+  at least one real model chosen by the operator, provides scoped client access,
+  and hands off a runnable first task. If that path requires MI, setup must also
+  configure matching verified evidence. Before handoff, check readiness without
+  inference and show any remaining setup step explicitly. Ask only for necessary
+  operator decisions and private credential entry; do not make the user assemble
+  component configuration by hand or silently enable paid fallback. Health and
+  administrator login are installation milestones, not proof of readiness.
+- In guided setup, derive the least-privilege client grant from the selected
+  route. Do not require the operator to write or paste authorization JSON, and
+  do not replace a scoped grant with an unrestricted key for convenience.
 - Check standard Linux, Docker, WSL and existing product capabilities first;
   compare the simplest feasible alternatives before choosing a design.
 - Separate user requirements, security requirements and current implementation

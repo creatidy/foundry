@@ -23,15 +23,16 @@ spec.loader.exec_module(runtime)
 
 class AcceptedRevisionsTests(unittest.TestCase):
     def test_fresh_install_uses_integrated_shutdown_fix(self):
-        self.assertEqual("f23ac3569066e359bc0f7045631436a1eab64a6d", runtime.INSTALL_REVISION)
+        self.assertEqual("87bc785f4c55094b6e081e60b6c336d1f554753f", runtime.INSTALL_REVISION)
         self.assertIn(runtime.INSTALL_REVISION, runtime.ACCEPTED)
 
     def test_merged_local_compose_revision_is_accepted(self):
         self.assertIn("5bd4fa4d65028b46455f63726c2dda7b8e3ca341", runtime.ACCEPTED)
         self.assertIn("dc74c0f015551f075bc45ee15bdb0cf0705c91b5", runtime.ACCEPTED)
 
-    def test_merged_compact_revision_is_accepted(self):
-        self.assertIn("87bc785f4c55094b6e081e60b6c336d1f554753f", runtime.ACCEPTED)
+    def test_current_and_previous_revisions_are_accepted_for_discovery(self):
+        self.assertIn(runtime.INSTALL_REVISION, runtime.ACCEPTED)
+        self.assertIn("f23ac3569066e359bc0f7045631436a1eab64a6d", runtime.ACCEPTED)
 
 
 class LocalRuntimeTests(unittest.TestCase):

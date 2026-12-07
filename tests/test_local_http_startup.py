@@ -22,7 +22,7 @@ import tls_check
 LOCAL_COMMAND = ["--host=0.0.0.0", "--port=8787", "--data-dir=/data",
                  "--local-container-http", "--worker-listen-host=0.0.0.0",
                  "--worker-listen-port=8790"]
-DEFAULT_IMAGE = "foundry-sr-mi:f23ac35-local"
+DEFAULT_IMAGE = "foundry-sr-mi:87bc785-local"
 IMAGE_ID = "sha256:" + "a" * 64
 INFO_COMMAND = ["docker", "info", "--format", "{{json .SecurityOptions}}"]
 TLS_KEYS = ("TLS_DEST", "FOUNDRY_TLS_DIR", "FOUNDRY_ROUTER_HOST")

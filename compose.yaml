@@ -5,7 +5,7 @@ name: foundry
 
 services:
   router:
-    image: ${FOUNDRY_ROUTER_IMAGE:-foundry-sr-mi:f23ac35-local}
+    image: ${FOUNDRY_ROUTER_IMAGE:-foundry-sr-mi:87bc785-local}
     # SR's composed server handles SIGINT for graceful shutdown.
     stop_signal: SIGINT
     build:

@@ -82,6 +82,33 @@ orchestrator, model selector, facts producer or shared authority database.
 
 ## Test and evidence discipline
 
+- Humans and agents must write the minimum sufficient set of reliable,
+  maintainable tests. Each test must guard against a plausible defect,
+  regression or violation of an established contract. Requirements and approved
+  contracts take precedence over incidental behavior in existing tests; tests do
+  not create product requirements or justify hypothetical, unsupported cases.
+- Test externally observable behavior, requirements, invariants, state
+  transitions and meaningful failure modes, not private or incidental details
+  just because they are accessible. Do not test static documentation, Markdown
+  formatting, configuration literals, cron expressions, dependency behavior or
+  framework functionality unless they represent an explicit, meaningful system
+  contract. Do not reproduce production logic in assertions or rely on mocks
+  that mainly verify mock configuration or invocation sequences.
+- Prefer the strongest relevant evidence at a reasonable maintenance cost,
+  whether from unit, integration or end-to-end tests, schema validation, static
+  analysis or another existing check. Extend or reuse existing tests first; do
+  not add test infrastructure, dependencies, fixtures or abstractions without a
+  demonstrated need.
+- Before adding a test, answer: What plausible defect would it detect? Why would
+  that defect matter? Does existing verification already detect it? Is this the
+  simplest reliable way to detect it? If the answers do not justify another
+  test, do not add one.
+- During test review, evaluate necessity, independence, reliability and
+  maintenance cost, not just whether the tests pass. Coverage percentages,
+  test counts, assertion counts and passing counts are not evidence of
+  correctness by themselves. Removing redundant or low-value tests is a valid
+  improvement; preserve meaningful safeguards and retain tests when their value
+  remains uncertain.
 - During development run checks relevant to the change. Use CI for one full
   required verification of the exact commit or explicitly identified merge tree;
   repeat the full suite locally only when diagnosing a failure or when CI cannot

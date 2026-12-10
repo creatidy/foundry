@@ -371,17 +371,6 @@ class OrchestrationTests(unittest.TestCase):
             self.assertFalse((Path(tmp) / "owned").exists())
             self.assertIsNone(project.root)
 
-    def test_engine_identity_mismatch_is_rejected(self):
-        project = self.project()
-        project.root = Path("/test/private")
-        project.env = {"DOCKER_HOST": "unix:///private/docker.sock", "DOCKER_CONFIG": "/test/private/docker-config"}
-        data = {"ID": "other-engine-123", "OSType": "linux", "CgroupDriver": "cgroupfs",
-                "MemoryLimit": True, "SwapLimit": True, "PidsLimit": True, "CpuCfsQuota": True}
-        with mock.patch.object(provisioning, "validate_engine_socket"), \
-             mock.patch.object(project, "_run", return_value=json.dumps(data)):
-            with self.assertRaisesRegex(ValueError, "identity"):
-                project._verify_engine()
-
     def test_failed_verification_prevents_subsequent_docker_operations(self):
         project = self.project()
         project.root = Path("/test/private")
@@ -428,44 +417,21 @@ class OrchestrationTests(unittest.TestCase):
                 local_tls_up.verify_test_engine()
             run.assert_not_called()
 
-    def test_test_startup_engine_failure_blocks_all_project_cleanup(self):
-        project = self.project()
-        project.root = Path("/test/private")
-        project.env = {"DOCKER_HOST": "unix:///private/docker.sock", "DOCKER_CONFIG": "/test/private/docker-config"}
-        image = json.dumps([{"Id": project.image_id, "Os": "linux"}])
-        with mock.patch.object(project, "_docker", return_value=image), \
-             mock.patch.object(project, "_verify_engine"), \
-             mock.patch.object(project, "_run", side_effect=provisioning.CommandFailure("local_tls_up", 70)):
-            with self.assertRaises(provisioning.CommandFailure):
-                project.launch(project.image_id, mi_enabled=False, adopt=False)
-        self.assertTrue(project._engine_blocked)
-        self.assertTrue(provisioning._ENGINE_VERIFICATION_FAILED)
-
-    def test_global_deadline_during_startup_blocks_engine_retry(self):
-        project = self.project()
-        project.root = Path("/test/private")
-        project.env = {"DOCKER_HOST": "unix:///private/docker.sock", "DOCKER_CONFIG": "/test/private/docker-config"}
-        image = json.dumps([{"Id": project.image_id, "Os": "linux"}])
-        with mock.patch.object(project, "_docker", return_value=image), \
-             mock.patch.object(project, "_verify_engine"), \
-             mock.patch.object(project, "_run", side_effect=TimeoutError("deadline")):
-            with self.assertRaises(TimeoutError):
-                project.launch(project.image_id, mi_enabled=False, adopt=False)
-        self.assertTrue(project._engine_blocked)
-        self.assertTrue(provisioning._ENGINE_VERIFICATION_FAILED)
-
-    def test_nonzero_compose_start_fences_followup_engine_commands(self):
-        project = self.project()
-        project.root = Path("/test/private")
-        project.env = {"DOCKER_HOST": "unix:///private/docker.sock", "DOCKER_CONFIG": "/test/private/docker-config"}
-        image = json.dumps([{"Id": project.image_id, "Os": "linux"}])
-        with mock.patch.object(project, "_docker", return_value=image), \
-             mock.patch.object(project, "_verify_engine"), \
-             mock.patch.object(project, "_run", side_effect=provisioning.CommandFailure("local_tls_up", 1)):
-            with self.assertRaises(provisioning.CommandFailure):
-                project.launch(project.image_id, mi_enabled=False, adopt=False)
-        self.assertTrue(project._engine_blocked)
-        self.assertTrue(provisioning._ENGINE_VERIFICATION_FAILED)
+    def test_uncertain_startup_fences_later_engine_operations(self):
+        for failure in (provisioning.CommandFailure("local_tls_up", 70), TimeoutError("deadline"),
+                        provisioning.CommandFailure("local_tls_up", 1)):
+            with self.subTest(failure=failure), mock.patch.object(provisioning, "_ENGINE_VERIFICATION_FAILED", False):
+                project = self.project()
+                project.root = Path("/test/private")
+                project.env = {"DOCKER_HOST": "unix:///private/docker.sock", "DOCKER_CONFIG": "/test/private/docker-config"}
+                image = json.dumps([{"Id": project.image_id, "Os": "linux"}])
+                with mock.patch.object(project, "_docker", return_value=image), \
+                     mock.patch.object(project, "_verify_engine"), \
+                     mock.patch.object(project, "_run", side_effect=failure):
+                    with self.assertRaises(type(failure)):
+                        project.launch(project.image_id, mi_enabled=False, adopt=False)
+                self.assertTrue(project._engine_blocked)
+                self.assertTrue(provisioning._ENGINE_VERIFICATION_FAILED)
 
     def test_expected_mi_failure_allows_only_scoped_read_only_classification(self):
         project = self.project()

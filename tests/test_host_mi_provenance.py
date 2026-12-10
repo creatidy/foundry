@@ -182,7 +182,8 @@ class HostMIProvenanceTests(unittest.TestCase):
     def test_rejects_changed_artifact_before_starting_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             wheel = Path(tmp) / "mi.whl"
-            wheel.write_bytes(b"not the approved wheel")
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("model_intelligence/producer.py", "# unapproved module bytes\n")
             with mock.patch.object(provenance.subprocess, "run") as run, \
                     mock.patch.object(provenance.subprocess, "Popen") as popen:
                 with self.assertRaisesRegex(ValueError, "digest mismatch"):
@@ -203,21 +204,6 @@ class HostMIProvenanceTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"PYTHONPATH": tmp, "PYTHONHOME": tmp}):
                 cuts = provenance.generate_cuts(sys.executable, WHEEL, REPO)
             self.assertEqual({"fresh", *fixture.VARIANT_SHA256}, set(cuts))
-
-    @unittest.skipUnless(WHEEL, "set FOUNDRY_TEST_MI_WHEEL to the independently pinned wheel")
-    def test_changed_module_in_wheel_is_rejected_before_execution(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            changed = Path(tmp) / "changed.whl"
-            with zipfile.ZipFile(WHEEL) as original, zipfile.ZipFile(changed, "w") as altered:
-                for entry in original.infolist():
-                    content = original.read(entry.filename)
-                    if entry.filename == "model_intelligence/producer.py":
-                        content += b"\n# modified module\n"
-                    altered.writestr(entry, content)
-            with mock.patch.object(provenance.subprocess, "run") as run:
-                with self.assertRaisesRegex(ValueError, "digest mismatch"):
-                    provenance.generate_cuts(sys.executable, changed, tmp)
-                run.assert_not_called()
 
     @unittest.skipUnless(WHEEL and REPO, "set FOUNDRY_TEST_MI_WHEEL and FOUNDRY_TEST_MI_REPO")
     def test_installed_tampering_refused_before_producer(self):

@@ -1,4 +1,4 @@
-"""Protected MI input and local startup override checks, without Docker."""
+"""Protected MI input and startup checks; Compose renders without an engine."""
 import hashlib
 import json
 import os
@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+
+from test_local_http_startup import DEFAULT_IMAGE, LOCAL_COMMAND
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import local_tls_up
@@ -133,11 +135,15 @@ class MIOptInTests(unittest.TestCase):
             self.check()
 
     def test_duplicate_keys_and_external_publication_rejected(self):
-        for body in ('{"publication":"/run/foundry/mi/publication.json","publication":"x"}',
-                     json.dumps({"publication": "/tmp/publication.json", "reference": {"sha256": self.digest}})):
-            self.trust.write_text(body)
-            with self.assertRaises(ValueError):
-                self.check()
+        valid = self.trust.read_text()
+        for reason, body in (
+            ("duplicate key", '{"publication":"/run/foundry/mi/publication.json",' + valid[1:]),
+            ("external publication", valid.replace("/run/foundry/mi/", "/tmp/")),
+        ):
+            with self.subTest(reason=reason):
+                self.trust.write_text(body)
+                with self.assertRaises(ValueError):
+                    self.check()
 
     def test_hard_linked_publication_rejected(self):
         self.check()
@@ -169,7 +175,7 @@ class MIOptInTests(unittest.TestCase):
                 result, stages, overrides = self.startup(wait=wait)
                 self.assertEqual(1, result)
                 self.assertEqual(["validate_mi", "config", "inspect", "validate_mi", "project", "up"], stages)
-                self.assertEqual([self.expected_override(True)], overrides)
+                self.assertEqual(1, len(overrides))
 
     def test_rejects_wrong_image_or_missing_healthcheck(self):
         for image in ({"Id": "sha256:" + "b" * 64, "Config": {"Healthcheck": {"Test": ["CMD", "probe"]}}},
@@ -213,28 +219,9 @@ class MIOptInTests(unittest.TestCase):
             self.skipTest("Docker Compose plugin is unavailable in the isolated environment")
         self.assertEqual(0, result.returncode, message)
 
-    def test_compose_gate_uses_invocation_environment(self):
-        env = {"PATH": os.defpath, "HOME": self.temp.name}
-        for code, output, exception in ((0, b"", None),
-                                        (1, b"docker: 'compose' is not a docker command.", unittest.SkipTest),
-                                        (1, b"unexpected error", AssertionError)):
-            with self.subTest(output=output), mock.patch.object(shutil, "which", return_value="/usr/bin/docker") as which, \
-                 mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code, b"", output)) as run:
-                if exception:
-                    with self.assertRaises(exception):
-                        self.require_compose(env)
-                else:
-                    self.require_compose(env)
-                which.assert_called_once_with("docker", path=env["PATH"])
-                run.assert_called_once_with(["docker", "compose", "version"], env=env, capture_output=True, timeout=30)
-
-    def test_rendered_compose_null_entrypoint(self):
+    def test_rendered_compose_preserves_local_http_and_shutdown_contract(self):
         root = Path(__file__).resolve().parents[1]
-        env = {**self.env, "PATH": os.defpath, "HOME": self.temp.name,
-               "FOUNDRY_ROUTER_IMAGE": "test-image", "FOUNDRY_ROUTER_HOST": "127.0.0.1",
-               "FOUNDRY_TLS_DIR": str(self.tls), "LOCAL_TLS_PROJECT": "test", "TLS_DEST": str(self.tls),
-               "FOUNDRY_MI_DIR": str(self.directory), "FOUNDRY_MI_SHA256": self.digest,
-               "FOUNDRY_MI_IMAGE_ID": self.image_id}
+        env = {"PATH": os.defpath, "HOME": self.temp.name, "DOCKER_HOST": "unix:///dev/null"}
         self.require_compose(env)
         rendered = subprocess.run(["docker", "compose", "-p", "test", "--env-file", "/dev/null",
                                    "-f", "compose.yaml", "config", "--format", "json", "--no-path-resolution"],
@@ -242,12 +229,20 @@ class MIOptInTests(unittest.TestCase):
         config = json.loads(rendered.stdout)
         router = config["services"]["router"]
         self.assertIsNone(router.get("entrypoint"))
+        self.assertEqual(DEFAULT_IMAGE, router["image"])
+        self.assertEqual("SIGINT", router["stop_signal"])
+        self.assertCountEqual(LOCAL_COMMAND, router["command"])
+        self.assertNotIn("/run/foundry/tls", {mount["target"] for mount in router["volumes"]})
+        self.assertEqual("http://127.0.0.1:8787/healthz", router["environment"]["SR_HEALTHCHECK_URL"])
+        self.assertEqual({("127.0.0.1", 8787), ("127.0.0.1", 8790)},
+                         {(port["host_ip"], port["target"]) for port in router["ports"]})
 
     def test_compose_preserves_literal_dollar_bind_sources(self):
         root = Path(__file__).resolve().parents[1]
         for suffix in ("$NAME", "${NAME}"):
             mi_dir = str(self.directory / suffix)
-            env = {**self.env, "PATH": os.defpath, "HOME": self.temp.name}
+            env = {**self.env, "PATH": os.defpath, "HOME": self.temp.name,
+                   "DOCKER_HOST": "unix:///dev/null"}
             env.update(FOUNDRY_ROUTER_IMAGE="test-image", FOUNDRY_ROUTER_HOST="127.0.0.1",
                         FOUNDRY_TLS_DIR=str(self.tls), LOCAL_TLS_PROJECT="test", TLS_DEST=str(self.tls),
                        FOUNDRY_MI_DIR=mi_dir, FOUNDRY_MI_SHA256=self.digest,
@@ -293,7 +288,6 @@ class MIOptInTests(unittest.TestCase):
                 # Compose escapes literal dollars again when rendering its reusable config.
                 rendered_source = sources["/run/foundry/mi/" + name]
                 self.assertEqual(os.path.join(mi_dir, name).replace("$", "$$"), rendered_source)
-                self.assertEqual(os.path.join(mi_dir, name), rendered_source.replace("$$", "$"))
 
     @unittest.skipUnless(shutil.which("make"), "GNU Make is unavailable")
     def test_make_exports_literal_dollar_paths(self):

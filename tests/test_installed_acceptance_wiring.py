@@ -527,8 +527,8 @@ class WiringTests(unittest.TestCase):
              mock.patch.object(entry.host_mi_provenance, "generate_cuts", return_value=cuts), \
              mock.patch.object(entry, "_validate_cuts"), \
              mock.patch.object(entry, "InstalledProject", Project), mock.patch.object(entry, "InstalledLifecycleAdapter", Adapter), \
-              mock.patch.object(entry, "_security_negatives", side_effect=lambda a: events.append((a.project.number, "security"))), \
-              mock.patch.object(entry, "_tls_negatives"), \
+             mock.patch.object(entry, "_security_negatives", side_effect=lambda a: events.append((a.project.number, "security"))), \
+             mock.patch.object(entry, "_tls_negatives"), \
              mock.patch.object(entry, "_client", return_value="key"), \
              mock.patch.object(entry, "_control", side_effect=lambda a, h, f, x, verify_only=False: Control(a, verify_only)), \
              mock.patch.object(entry, "assert_input_boundary", side_effect=lambda a, k, c, mi_enabled: (events.append((a.project.number, "bound" if mi_enabled else "unbound")) or {'route': {'target': {'resource': {'resource_id': 'foundry-worker-a:gpt-6-sol:high'}}}})), \
@@ -539,8 +539,13 @@ class WiringTests(unittest.TestCase):
              mock.patch.object(entry, "run_preactivation_failure", side_effect=preactivation), \
              mock.patch.object(entry, "start_live_worker", return_value=worker_control) as start_worker, \
              mock.patch.object(entry, "run_lifecycle_acceptance", side_effect=migration), \
-             mocked_full_run(args):
+             mock.patch.object(entry.subprocess, 'run') as source, \
+             mocked_full_run(args) as evidence:
             entry.run(args)
+        source.assert_not_called()
+        self.assertEqual('synthetic_acceptance_passed', evidence.data['status'])
+        product = (entry.ROOT / 'Dockerfile.mi').read_bytes()
+        self.assertEqual(entry.provenance.product_revision(product), evidence.data['product_dockerfile_sr_revision'])
         self.assertEqual('resume', start_worker.call_args.kwargs['migration'])
         self.assertIs(worker_archive, start_worker.call_args.kwargs['worker_archive'])
         self.assertEqual(6, len(projects))
@@ -556,11 +561,15 @@ class WiringTests(unittest.TestCase):
             self.assertIn((number, operation), events)
 
     def test_full_entrypoint_requires_explicit_authorization(self):
-        args = SimpleNamespace(authorize_disposable_linux_engine=False, authorize_image_build=False)
-        with mock.patch.object(entry.build, "DockerExecutor") as executor:
-            with self.assertRaisesRegex(ValueError, "authorization"):
-                entry.run(args)
-        executor.assert_not_called()
+        for missing in ('authorize_disposable_linux_engine', 'authorize_image_build'):
+            args = SimpleNamespace(authorize_disposable_linux_engine=True, authorize_image_build=True)
+            setattr(args, missing, False)
+            with self.subTest(missing=missing), mock.patch.object(entry.build, 'DockerExecutor') as executor, \
+                 mock.patch.object(entry, '_discover_engine') as discover:
+                with self.assertRaisesRegex(ValueError, 'authorization'):
+                    entry.run(args)
+                executor.assert_not_called()
+                discover.assert_not_called()
 
     def test_direct_helpers_refuse_caller_supplied_inputs_before_docker(self):
         args = SimpleNamespace(authorize_disposable_linux_engine=True,
@@ -660,31 +669,6 @@ class WiringTests(unittest.TestCase):
                 entry.run(args)
         subprocess_run.assert_not_called()
         executor.assert_not_called()
-
-    def test_full_success_is_labeled_synthetic_acceptance(self):
-        args = SimpleNamespace(authorize_disposable_linux_engine=True, authorize_image_build=True,
-                               confirm_external_boundaries=True, sr_repo='/sr', mi_repo='/mi',
-                               base_digest='sha256:' + 'a' * 64, socket='/sock', engine_id=None,
-                               preflight_evidence=self.work_root + '/probe/acceptance.json',
-                               worker_sha256='a' * 64, fake_appserver='/fake', fake_sha256='b' * 64, mi_python='/python', mi_wheel='/wheel',
-                               zai_python=None, zai_output_dir=None, authorize_zai_source_reads=False,
-                               evidence_dir=self.work_root + '/full')
-        with mocked_full_run(args) as evidence, \
-             mock.patch.object(entry, '_prepare', return_value=(b'helper', b'fake', {'fresh': (b'cut', b'trust')})), \
-             mock.patch.object(entry, '_validate_cuts'), \
-             mock.patch.object(entry.subprocess, 'run') as source, \
-             mock.patch.object(entry, '_project') as project:
-            project.return_value.__enter__.return_value = mock.Mock()
-            with mock.patch.object(entry, '_security_negatives'), mock.patch.object(entry, '_tls_negatives'), mock.patch.object(entry, '_client'), \
-                 mock.patch.object(entry, '_control'), mock.patch.object(entry, 'assert_input_boundary', return_value={'route': {'target': {'resource': {'resource_id': 'foundry-worker-a:gpt-6-sol:high'}}}}), \
-                 mock.patch.object(entry, '_execution'), mock.patch.object(entry, 'run_variant_reload_acceptance', return_value=({'route': {'target': {'resource': {'resource_id': 'foundry-worker-a:gpt-6-sol:high'}}}}, None)), \
-                 mock.patch.object(entry, 'run_stale_installed'), mock.patch.object(entry, '_bound_selection'), \
-                 mock.patch.object(entry, 'run_preactivation_failure'), mock.patch.object(entry, 'run_lifecycle_acceptance'):
-                entry.run(args)
-        source.assert_not_called()
-        self.assertEqual('synthetic_acceptance_passed', evidence.data['status'])
-        source = (entry.ROOT / 'Dockerfile.mi').read_bytes()
-        self.assertEqual(entry.provenance.product_revision(source), evidence.data['product_dockerfile_sr_revision'])
 
     def test_preflight_only_reports_probe_without_build_or_acceptance(self):
         args = SimpleNamespace(preflight_only=True, authorize_engine_preflight=True,

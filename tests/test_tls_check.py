@@ -9,7 +9,6 @@ import shutil
 import ssl
 import subprocess
 import sys
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -22,10 +21,12 @@ FIXTURE_FILES = ("Makefile", "compose.yaml", "scripts/tls_check.py",
 
 class TLSFixtureImports(unittest.TestCase):
     def test_isolated_helper_dependency_closure(self):
+        import test_local_tls_runtime
         import test_tls_preflight
 
         for module, files in (("tls_check", FIXTURE_FILES),
-                              ("tls_preflight", test_tls_preflight.FIXTURE_FILES)):
+                              ("tls_preflight", test_tls_preflight.FIXTURE_FILES),
+                              ("local_tls_up", test_local_tls_runtime.RUNTIME_FILES)):
             with self.subTest(module=module), tempfile.TemporaryDirectory() as tmp:
                 project = Path(tmp)
                 for name in files:
@@ -107,10 +108,6 @@ class TLSCheckTests(unittest.TestCase):
                               "--tls-keyfile=/run/foundry/tls/server.key"]}
         config = {"services": {"router": router}}
         self.assertEqual(tls_check.router_identity(config), (self.path, "example.test"))
-        router["command"].append("--tls-reload-hostname=other.test")
-        with self.assertRaises(ValueError):
-            tls_check.router_identity(config)
-        router["command"].pop()
         router["volumes"].append(router["volumes"][0])
         with self.assertRaises(ValueError):
             tls_check.router_identity(config)

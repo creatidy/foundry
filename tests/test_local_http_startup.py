@@ -1,4 +1,4 @@
-"""Pure Python startup contract tests; every subprocess is mocked."""
+"""Startup contract tests with mocked Docker and dry-run Make dispatch."""
 
 import contextlib
 import copy
@@ -7,6 +7,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -156,12 +158,6 @@ class LocalHTTPStartupTests(unittest.TestCase):
         self.assertEqual(0, local_tls_up.local_http_main())
         self.assertEqual(["environment", "config", "inspect", "up"], self.stages)
         self.assertEqual(IMAGE_ID, self.overrides[0]["services"]["router"]["image"])
-
-    def test_optional_env_file_is_passed_to_every_compose_command(self):
-        self.base = ["docker", "compose", "--env-file", ".env", "-f", "compose.yaml"]
-        with mock.patch.object(local_tls_up.os.path, "isfile", return_value=True):
-            self.assertEqual(0, local_tls_up.local_http_main())
-        self.assertEqual(["environment", "config", "build", "inspect", "up"], self.stages)
 
     def test_partial_mi_inputs_refuse_before_build_or_inspect(self):
         for env in ({"FOUNDRY_MI_DIR": str(self.directory)},
@@ -341,7 +337,7 @@ class LocalHTTPStartupTests(unittest.TestCase):
                 self.assertFalse(self.settings_paths[-1].exists())
                 self.assertNotIn("dotenv-only-private-value", self.stderr.getvalue())
 
-    def test_http_uses_compose_resolved_empty_tls_values(self):
+    def test_dotenv_without_tls_settings_is_used_for_http_startup(self):
         self.base = ["docker", "compose", "--env-file", ".env", "-f", "compose.yaml"]
         with mock.patch.object(local_tls_up.os.path, "isfile", return_value=True):
             self.assertEqual(0, local_tls_up.local_http_main())
@@ -422,40 +418,6 @@ class StartupDispatchAndTLSTests(unittest.TestCase):
             self.assertEqual({"check": True, "capture_output": True, "timeout": 30}, kwargs)
             return projection_result(args)
         raise AssertionError("unexpected subprocess: " + repr(args))
-
-    def test_tls_settings_projection_labels_and_dollars(self):
-        base = ["docker", "compose", "-f", "compose.yaml"]
-        values = {"TLS_DEST": "/tmp/a$b", "FOUNDRY_TLS_DIR": "/tmp/a$$b", "FOUNDRY_ROUTER_HOST": "router"}
-        paths = []
-        def run(args, **kwargs):
-            self.assertEqual(base + ["-f"], args[:-5])
-            self.assertEqual(CONFIG_TAIL, args[-4:])
-            self.assertEqual({"check": True, "capture_output": True, "timeout": 30}, kwargs)
-            paths.append(Path(args[-5]))
-            return projection_result(args, values)
-        self.run.side_effect = run
-        self.assertEqual(values, local_tls_up.tls_settings(base))
-        self.assertEqual(1, self.run.call_count)
-        self.assertEqual(1, len(paths))
-        self.assertFalse(paths[0].exists())
-
-    def test_make_and_compose_select_local_http_without_tls(self):
-        makefile = (ROOT / "Makefile").read_text()
-        self.assertIn("up:\n\t@python3 scripts/local_tls_up.py --local-http\n", makefile)
-        self.assertIn("tls-up:\n\t@python3 scripts/local_tls_up.py --tls\n", makefile)
-        exports = {name for line in makefile.splitlines() if line.startswith("export ")
-                   for name in line.split()[1:]}
-        self.assertTrue(set(TLS_KEYS).isdisjoint(exports))
-        compose = (ROOT / "compose.yaml").read_text()
-        self.assertIn("    image: ${FOUNDRY_ROUTER_IMAGE:-" + DEFAULT_IMAGE + "}\n", compose)
-        self.assertIn("    stop_signal: SIGINT\n", compose)
-        self.assertNotIn("stop_grace_period:", compose)
-        compose = compose.replace("${FOUNDRY_CONTAINER_ROUTER_PORT:-8787}", "8787")
-        command = compose.split("    command:\n", 1)[1].split("    environment:\n", 1)[0]
-        self.assertEqual(LOCAL_COMMAND, [line.strip()[2:] for line in command.splitlines()])
-        self.assertIn("SR_HEALTHCHECK_URL: http://127.0.0.1:8787/healthz", compose)
-        self.assertNotIn("/run/foundry/tls", compose)
-        self.assertNotIn("--tls-", command)
 
     def test_local_http_dispatch_and_argparse_conflicts(self):
         with mock.patch.object(local_tls_up, "local_http_main", return_value=23) as local:
@@ -618,7 +580,7 @@ class StartupDispatchAndTLSTests(unittest.TestCase):
     def test_tls_settings_delegates_precedence_to_compose_and_filters_values(self):
         os.environ.update(FOUNDRY_TLS_DIR="process-value", FOUNDRY_ROUTER_HOST="process.test")
         base = ["docker", "compose", "--env-file", ".env", "-f", "compose.yaml"]
-        effective = {"TLS_DEST": "/effective/leaf", "FOUNDRY_TLS_DIR": "/effective/tls=literal",
+        effective = {"TLS_DEST": "/effective/leaf$one", "FOUNDRY_TLS_DIR": "/effective/tls=$$literal",
                      "FOUNDRY_ROUTER_HOST": "effective.test", "UNRELATED": "not-returned"}
         paths = []
 
@@ -696,6 +658,19 @@ class StartupDispatchAndTLSTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tls_check.router_identity({"services": {"router": router}})
         self.run.assert_not_called()
+
+
+class MakeStartupTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("make", path=os.defpath), "GNU Make is unavailable")
+    def test_public_targets_select_their_startup_mode(self):
+        for target, mode in (("up", "--local-http"), ("tls-up", "--tls")):
+            with self.subTest(target=target):
+                result = subprocess.run(
+                    ["make", "--dry-run", "--no-print-directory", target], cwd=ROOT,
+                    env={"PATH": os.defpath, "DOCKER_HOST": "unix:///dev/null"},
+                    capture_output=True, check=True, text=True, timeout=30,
+                )
+                self.assertEqual(["python3", "scripts/local_tls_up.py", mode], shlex.split(result.stdout))
 
 
 if __name__ == "__main__":

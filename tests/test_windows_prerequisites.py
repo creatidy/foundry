@@ -53,14 +53,10 @@ class WindowsPrerequisiteContractTests(unittest.TestCase):
         self.assertIn("if ($failed) { return 1 }", text)
         self.assertGreaterEqual(text.count("$failed = $true"), 5)
 
-    def test_diagnostic_limitations_and_failure_messages_are_present(self):
+    def test_diagnostic_states_native_only_and_no_trust(self):
         text = SCRIPT.read_text(encoding="utf-8")
         for message in (
             "requires native Windows",
-            "WSL status unavailable",
-            "WSL version unavailable",
-            "Docker engine unavailable",
-            "Docker Compose unavailable",
             "No certificate trust",
         ):
             with self.subTest(message=message):

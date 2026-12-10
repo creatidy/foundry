@@ -44,20 +44,14 @@ class LocalStartTests(unittest.TestCase):
     def test_native_mi_validates_and_passes_path_with_spaces(self):
         with tempfile.TemporaryDirectory() as temp:
             mi, fake, env = self.native_mi_fixture(temp)
-            result = subprocess.run(["/bin/sh", str(SCRIPT), str(fake)], env=env,
-                                    text=True, capture_output=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("ARG:--mi-config\nARG:" + str(mi / "trust.json") + "\n", result.stdout)
-            self.assertIn("ARG:127.0.0.1\nARG:--port\nARG:8787\n", result.stdout)
-
-    def test_native_mi_preflight_supports_python_safe_path(self):
-        with tempfile.TemporaryDirectory() as temp:
-            mi, fake, env = self.native_mi_fixture(temp)
-            result = subprocess.run(["/bin/sh", str(SCRIPT), str(fake)],
-                                    env={**env, "PYTHONSAFEPATH": "1"},
-                                    text=True, capture_output=True, check=False)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("ARG:--mi-config\nARG:" + str(mi / "trust.json") + "\n", result.stdout)
+            for safe_path in (False, True):
+                with self.subTest(safe_path=safe_path):
+                    run_env = {**env, "PYTHONSAFEPATH": "1"} if safe_path else env
+                    result = subprocess.run(["/bin/sh", str(SCRIPT), str(fake)], env=run_env,
+                                            text=True, capture_output=True, check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("ARG:--mi-config\nARG:" + str(mi / "trust.json") + "\n", result.stdout)
+                    self.assertIn("ARG:127.0.0.1\nARG:--port\nARG:8787\n", result.stdout)
 
     def test_native_mi_refuses_partial_wrong_digest_and_image_id(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -87,18 +81,22 @@ class LocalStartTests(unittest.TestCase):
             mi, fake, env = self.native_mi_fixture(temp)
             trust = mi / "trust.json"
             original = trust.read_bytes()
-            trust.write_text('{"publication":"bad","publication":"bad"}')
+            path = json.dumps(str(mi / "publication.json")).encode()
+            trust.write_bytes(b'{"publication":' + path + b"," + original[1:])
             result = subprocess.run(["/bin/sh", str(SCRIPT), str(fake)], env=env, capture_output=True)
             self.assertEqual(result.returncode, 2)
             self.assertNotIn(b"ARG:scarcity_router.control_server", result.stdout)
             trust.write_bytes(original)
             publication = mi / "publication.json"
+            original_publication = publication.read_bytes()
             publication.write_bytes(b"changed")
             result = subprocess.run(["/bin/sh", str(SCRIPT), str(fake)], env=env, capture_output=True)
             self.assertEqual(result.returncode, 2)
             self.assertNotIn(b"ARG:scarcity_router.control_server", result.stdout)
-            publication.unlink()
-            publication.symlink_to(trust)
+            target = mi / "linked-publication.json"
+            publication.write_bytes(original_publication)
+            publication.rename(target)
+            publication.symlink_to(target)
             result = subprocess.run(["/bin/sh", str(SCRIPT), str(fake)], env=env, capture_output=True)
             self.assertEqual(result.returncode, 2)
             self.assertNotIn(b"ARG:scarcity_router.control_server", result.stdout)

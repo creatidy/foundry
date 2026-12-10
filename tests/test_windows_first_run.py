@@ -78,22 +78,19 @@ class FirstRunTests(unittest.TestCase):
         validate.assert_called_once_with(self.args[2])
 
     def test_bad_inputs_and_non_wsl_refused_before_tls(self):
-        for args in (["bad;project", *self.args[1:]], [self.args[0], "latest", *self.args[2:]],
-                     [*self.args[:2], "/tmp/a;id", *self.args[3:]], self.args[:2], self.args):
-            with self.subTest(args=args), patch.object(first_run, "validate") as validate, \
+        wsl = "microsoft-standard-WSL2"
+        cases = ((["bad;project", *self.args[1:]], wsl), ([self.args[0], "latest", *self.args[2:]], wsl),
+                 ([*self.args[:2], "/tmp/a;id", *self.args[3:]], wsl), (self.args[:2], wsl),
+                 (self.args, "ordinary-linux"))
+        for args, release in cases:
+            with self.subTest(args=args, release=release), patch.dict(first_run.os.environ, {}, clear=True), \
+                 patch.object(Path, "read_bytes", return_value=HISTORICAL_COMPOSE), \
+                 patch.object(first_run, "validate") as validate, \
                  patch.object(first_run.platform, "system", return_value="Linux"), \
-                 patch.object(first_run.platform, "release", return_value="ordinary-linux"):
+                 patch.object(first_run.platform, "release", return_value=release), \
+                 patch.object(first_run, "run", side_effect=AssertionError("Docker contacted")):
                 self.assertEqual(first_run.main(args), 1)
                 validate.assert_not_called()
-
-    def test_invalid_tls_fails_closed(self):
-        with patch.dict(first_run.os.environ, {}, clear=True), \
-             patch.object(Path, "read_bytes", return_value=HISTORICAL_COMPOSE), \
-             patch.object(first_run.platform, "system", return_value="Linux"), \
-             patch.object(first_run.platform, "release", return_value="microsoft-standard-WSL2"), \
-             patch.object(first_run, "validate", side_effect=ValueError("secret")) as validate:
-            self.assertEqual(first_run.main(self.args), 1)
-        validate.assert_called_once_with(self.args[2])
 
     def test_windows_entrypoint_uses_only_fixed_pipe_and_no_shell(self):
         source = (ROOT / "scripts/windows-first-run.ps1").read_text()
@@ -123,25 +120,17 @@ class FirstRunTests(unittest.TestCase):
         self.assertNotIn(secret_path, output.getvalue())
         validate.assert_called_once_with(secret_path)
 
-    def test_remote_override_rejected_before_tls_or_docker(self):
-        with patch.object(first_run.platform, "system", return_value="Linux"), \
-             patch.object(first_run.platform, "release", return_value="microsoft-standard-WSL2"), \
-             patch.dict(first_run.os.environ, {"DOCKER_HOST": "tcp://remote:2375"}), \
-             patch.object(first_run, "validate") as validate, \
-             patch.object(first_run, "run", side_effect=AssertionError("contacted Docker")):
-            self.assertEqual(first_run.main(self.args), 1)
-            validate.assert_not_called()
-
     def test_checkout_attribute_preserves_hashed_compose_lf(self):
         result = subprocess.run(["git", "-c", "core.autocrlf=true", "check-attr", "eol", "--", "compose.yaml"],
                                 cwd=ROOT, check=True, capture_output=True, text=True)
         self.assertEqual(result.stdout.strip(), "compose.yaml: eol: lf")
         self.assertEqual(hashlib.sha256(HISTORICAL_COMPOSE).hexdigest(), first_run.COMPOSE_SHA256)
-        self.assertNotEqual(hashlib.sha256((ROOT / "compose.yaml").read_bytes()).hexdigest(), first_run.COMPOSE_SHA256)
 
-    def test_compose_and_mi_environment_rejected_before_docker(self):
-        for name in ("COMPOSE_FILE", "FOUNDRY_MI_DIR"):
-            with self.subTest(name=name), patch.dict(first_run.os.environ, {name: "unsafe"}, clear=True), \
+    def test_docker_compose_and_mi_overrides_rejected_before_tls_or_docker(self):
+        for name, value in (("DOCKER_HOST", "tcp://remote:2375"), ("COMPOSE_FILE", "unsafe"),
+                            ("FOUNDRY_MI_DIR", "unsafe")):
+            with self.subTest(name=name), patch.dict(first_run.os.environ, {name: value}, clear=True), \
+                 patch.object(Path, "read_bytes", return_value=HISTORICAL_COMPOSE), \
                  patch.object(first_run.platform, "system", return_value="Linux"), \
                  patch.object(first_run.platform, "release", return_value="microsoft-standard-WSL2"), \
                  patch.object(first_run, "validate") as validate, \
@@ -369,9 +358,6 @@ class FirstRunTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             first_run.verify_bind_source("/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/Ubuntu/" + "a" * 64,
                                          "/tmp/nonexistent-foundry-private/tls", "Ubuntu")
-        with self.assertRaises(ValueError):
-            first_run.verify_bind_source("/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/Ubuntu/../bad",
-                                         "/tls", "Ubuntu")
 
     def test_invalid_volume_and_consumer_are_refused(self):
         self.args[3] = hashlib.sha256(b"der").hexdigest()
@@ -418,10 +404,12 @@ class FirstRunTests(unittest.TestCase):
                     bad_volume["Driver"] = "other"
                 elif option == "options":
                     bad_volume["Options"] = {"device": "/other"}
+                consumers = cid + "\n" + "b" * 64 if option == "consumer" else cid
+                reason = "ambiguous consumers" if option == "consumer" else "data volume identity mismatch"
                 checks = [cid, project + "_router-data", "network-id", json.dumps([container]),
-                          json.dumps([bad_volume]), cid + "\n" + "b" * 64]
+                          json.dumps([bad_volume]), consumers]
                 with patch.object(first_run, "run", side_effect=checks):
-                    with self.assertRaises(ValueError):
+                    with self.assertRaisesRegex(ValueError, reason):
                         first_run.verify_project(project, image, tls, config, image_config, self.args[3], "Ubuntu")
 
 

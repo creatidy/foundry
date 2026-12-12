@@ -52,7 +52,7 @@ tls-check:
 	@python3 scripts/tls_check.py
 
 build:
-	$(COMPOSE) build router
+	FOUNDRY_ROUTER_IMAGE=foundry-sr-mi:4925274-local $(COMPOSE) build router
 
 up:
 	@python3 scripts/local_tls_up.py --local-http

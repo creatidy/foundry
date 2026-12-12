@@ -231,6 +231,12 @@ make build
 make tls-up LOCAL_TLS_PROJECT=your-tls-project FOUNDRY_ROUTER_HOST=router.example.com FOUNDRY_TLS_DIR=/absolute/protected/tls
 ```
 
+`make build` always builds the current `foundry-sr-mi:4925274-local` image,
+regardless of `FOUNDRY_ROUTER_IMAGE` in the environment or `.env`. Startup still
+uses the selected runtime image; if an older or custom image is selected, this
+build does not replace it or make the new image active. Inspect the selected
+image and state before startup, particularly when recovering an older backup.
+
 `make tls-up` calls `scripts/local_tls_up.py --tls` and generates an override of canonical Compose. Supply an existing publicly trusted hostname-matching chain and key as `server.crt` and `server.key` in that absolute directory, readable by the non-root container. `FOUNDRY_ROUTER_HOST` and `FOUNDRY_TLS_DIR` can come from the invoking environment/Make command line or `.env`, resolved by Compose with its normal precedence. Startup adds the operator's primary GID for ordinary Docker, or container group zero for the standard same-user rootless Docker mapping, based on the selected engine's security options. Remote daemons and custom user-namespace mappings are not validated by that choice. Protect directory ancestry and key custody; do not commit certificates, keys or credentials. No certificate issuance, renewal or trust-store modification is performed. A private CA requires a separately accepted trust-bootstrap path; do not bypass verification.
 
 The override replaces local plaintext mode with TLS on both the HTTP and direct worker listeners, configures verified reload hostnames and an HTTPS healthcheck, and maps the certificate hostname to container loopback only for that probe. Client DNS and trust still need correct independent configuration. Both host publications remain loopback; this command does not itself expose a cross-host service. Distributed exposure requires an explicitly reviewed network/client configuration with hostname and chain verification, not a proxy added by default. There is no silent TLS-to-HTTP fallback.

@@ -18,7 +18,7 @@ from local_tls_up import local_http_main
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_IMAGE = "foundry-first-router:5bd4fa4-local"
+DEFAULT_IMAGE = "foundry-first-router:4925274-local"
 FORGEJO = "https://forgejo.creatidy.com"
 REPO = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*")
 MODEL = re.compile(r"openai/[A-Za-z0-9][A-Za-z0-9_.:-]*")

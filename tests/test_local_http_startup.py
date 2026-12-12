@@ -24,7 +24,7 @@ import tls_check
 LOCAL_COMMAND = ["--host=0.0.0.0", "--port=8787", "--data-dir=/data",
                  "--local-container-http", "--worker-listen-host=0.0.0.0",
                  "--worker-listen-port=8790"]
-DEFAULT_IMAGE = "foundry-sr-mi:87bc785-local"
+DEFAULT_IMAGE = "foundry-sr-mi:4925274-local"
 IMAGE_ID = "sha256:" + "a" * 64
 INFO_COMMAND = ["docker", "info", "--format", "{{json .SecurityOptions}}"]
 TLS_KEYS = ("TLS_DEST", "FOUNDRY_TLS_DIR", "FOUNDRY_ROUTER_HOST")
@@ -155,6 +155,12 @@ class LocalHTTPStartupTests(unittest.TestCase):
     def test_custom_image_uses_inspected_id_without_build(self):
         self.config["services"]["router"]["image"] = "operator/router:custom"
         self.images[0]["Config"]["Healthcheck"]["Test"] = ["CMD-SHELL", "probe"]
+        self.assertEqual(0, local_tls_up.local_http_main())
+        self.assertEqual(["environment", "config", "inspect", "up"], self.stages)
+        self.assertEqual(IMAGE_ID, self.overrides[0]["services"]["router"]["image"])
+
+    def test_previous_default_tag_is_not_rebuilt_with_new_source(self):
+        self.config["services"]["router"]["image"] = "foundry-sr-mi:87bc785-local"
         self.assertEqual(0, local_tls_up.local_http_main())
         self.assertEqual(["environment", "config", "inspect", "up"], self.stages)
         self.assertEqual(IMAGE_ID, self.overrides[0]["services"]["router"]["image"])

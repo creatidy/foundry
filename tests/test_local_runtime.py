@@ -22,14 +22,15 @@ spec.loader.exec_module(runtime)
 
 
 class AcceptedRevisionsTests(unittest.TestCase):
-    def test_fresh_install_uses_integrated_shutdown_fix(self):
-        self.assertEqual("87bc785f4c55094b6e081e60b6c336d1f554753f", runtime.INSTALL_REVISION)
+    def test_fresh_install_uses_integrated_route_scoped_grants(self):
+        self.assertEqual("4925274ece1842e20125e258b8591c2107239f61", runtime.INSTALL_REVISION)
         self.assertIn(runtime.INSTALL_REVISION, runtime.ACCEPTED)
 
     def test_previous_supported_revisions_are_accepted_for_discovery(self):
         for revision in ("5bd4fa4d65028b46455f63726c2dda7b8e3ca341",
                          "dc74c0f015551f075bc45ee15bdb0cf0705c91b5",
-                         "f23ac3569066e359bc0f7045631436a1eab64a6d"):
+                         "f23ac3569066e359bc0f7045631436a1eab64a6d",
+                         "87bc785f4c55094b6e081e60b6c336d1f554753f"):
             with self.subTest(revision=revision):
                 self.assertIn(revision, runtime.ACCEPTED)
 

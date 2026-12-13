@@ -10,6 +10,51 @@ Start on one trusted machine with **`make up` for Docker**, or **`make install` 
 
 Advanced and distributed deployments require explicitly selected verified TLS with operator-managed certificates; startup never silently falls back to HTTP. The experimental Windows certificate-import proposal in [PR #14](https://forgejo.creatidy.com/Creatidy/foundry/pulls/14) is superseded as default onboarding, not integrated. See the [deployment matrix and security conditions](docs/architecture.md#target-deployment-topology).
 
+## First local model task
+
+For **native Linux/WSL2**, use a private, unrecorded terminal yourself, not an
+agent. Start with a trusted local Strata serving Qwen4 Compact with advertised
+context and output limits at `http://127.0.0.1:8080/v1/models`. Foundry does
+not download weights or start Strata. Use Git, uv and Python 3.12. For existing
+state, review the upgrade and backup notes below before starting a new revision.
+
+1. On a fresh checkout run `make install`, then `make start`. Keep that one
+   Router running at `http://127.0.0.1:8787/admin`. If already running from
+   this checkout at the pinned revision, do not start another one.
+2. In the same checkout and environment in a second terminal, run
+   `make setup-model`. Use the existing Router password or type `NEW` only
+   for an unconfigured Router. This replaces any outstanding bootstrap claim;
+   the claim stays in memory. Do not also run `make bootstrap`.
+   Choose Compact (native default), then check the single-resource scope before
+   confirming. Registration persists even if you decline the key. Do not edit
+   Router configuration concurrently. A successful non-inference `/v1/route`
+   check for the example task prints the next command.
+3. `make first-task` checks again and sends one fixed request to turn sample
+   report notes into a checklist. Expect `Model reply:`. No project data,
+   external account, MI publication, Console, Kilo or paid fallback is needed.
+   This trusts the local Strata operator; it is not independent billing proof.
+
+After restart, use the same home and Router state. `make setup-model` now only
+checks readiness; `make first-task` reuses the saved grant. Neither command
+starts a server. They require the native runtime check and Linux `/proc` access
+to match the state directory lease and listener to the expected executable,
+arguments and checkout. These checks reduce installation mistakes, not attacks
+by a local administrator or same-user process. Do not change the running
+installation or files in place. Before acceptance, compare the running launch
+revision and `make runtime-check` with canonical SR and verify the actual Strata
+build separately. Compose, custom ports and distributed profiles are not
+supported by these two commands.
+
+Protect `~/.foundry-local-model/` (0700, local POSIX storage), including any
+backups. `client.json` (0600) holds a plaintext inference secret, not an admin
+password. Keep it outside shared or synced trees. If issuance is interrupted,
+the client ID may be recorded without a key. Do **not** retry by deleting the
+record. After confirming the request has finished, inspect Clients on the same
+Router and revoke the matching key before retiring the private record. If the
+outcome is unclear, stop for administrator reconciliation. Likewise revoke before
+replacing a lost or obsolete credential. Recheck Strata and the resource in
+Router if readiness fails; no alternate route is tried.
+
 ## Develop Foundry
 
 In Kilo, [`/loop`](.kilo/command/loop.md) runs the Foundry development workflow.
@@ -69,10 +114,11 @@ Kilo profile has SR as its only provider. The default SR origin is
   Choose the numbered label and effort after checking the target diagnostic.
   This needs an inference key scoped to the intended local Strata resources
   on the visible Router with [SR #290](https://forgejo.creatidy.com/Creatidy/scarcity-router/issues/290)
-  (newer than the bundled pin), build attestation and current window, input
+  (included in the bundled pin), build attestation and current window, input
   and output evidence. SR fixes one effort per pin, including literal `none`
   for thinking off. Kilo uses that exact pin without an effort override;
-  there is no generic variant picker or bare-model equivalent. Exit Kilo and
+  SR's separate `sr-effort/v1/` IDs select an effort, not a specific resource.
+  Exit Kilo and
   rerun `make kilo` to refresh or change effort. Only the chosen route enters
   the temporary config. If missing or refused, check the grant, capability
   version (v1), evidence and readiness on that Router before retrying.
@@ -115,6 +161,10 @@ setup entry point; no Console service is required. It starts the canonical
 Compose Router in its own project and data volume, with admin at
 `http://127.0.0.1:18887/admin` and a separate worker listener on `18890`. It
 does not adopt the `make up` project, activate MI, or bootstrap an SR owner.
+If resuming a project created with an older Router image, stop it and back up
+its complete data volume before running the updated command; it builds the
+current image and may change that existing state. Follow the upgrade and
+recovery sequence below for the printed project rather than the default project.
 
 1. **Connect OpenAI/Codex.** Use Kilo's own ChatGPT device login or explicitly
    choose the separately billed OpenAI Platform API key. Finish login directly
@@ -183,13 +233,13 @@ Open exactly `http://127.0.0.1:8787/admin` after SR prints **server component li
 
 `make runtime-check` performs the same discovery without starting a server or opening its store. It prefers `.foundry-sr/.venv` if installed by Foundry; an invalid or partial local installation is reported, not silently bypassed. Without it, Foundry checks the sibling `../scarcity-router/.venv/bin/python` and, when `uv` is on PATH, `$(uv tool dir)/scarcity-router/bin/python`. An incompatible candidate is reported and excluded; two compatible environments are ambiguous and refuse startup. `FOUNDRY_SR_CHECKOUT=/absolute/inspected/scarcity-router make start` explicitly selects only that checkout's `.venv`, not an arbitrary Python argument. Discovery does not change PATH, install software or replace a runtime.
 
-Verification uses Python 3.12+, ordinary `scarcity_router.control_server` import resolution and installed `direct_url.json` checkout provenance, not the unchanged `0.1.0` version. The retained source must have canonical HTTPS origin `https://forgejo.creatidy.com/Creatidy/scarcity-router.git` and HEAD in the exact compatibility set in `scripts/local_runtime.py`: `925ec06681c7fa085edd5015f57663e85d735768` (minimum, SR #253 ownership fix), `c67900723cd6ec7430a36dd0357ee17061f811b6`, `8fc4f91ff1aa4c52f4738d436fc2ac12d0b8acb1`, `5bd4fa4d65028b46455f63726c2dda7b8e3ca341`, `dc74c0f015551f075bc45ee15bdb0cf0705c91b5` or `f23ac3569066e359bc0f7045631436a1eab64a6d`. Inclusion is a source compatibility decision, not live acceptance. Every imported package file and the effective default selector-policy asset must match that Git tree; non-editable installations must contain the packaged policy, and editable installations must retain the source example. Extra or modified code and missing/modified default assets are refused; existing user policy is not inspected or changed. Unrelated checkout docs/tests can be dirty. Non-editable `uv tool` copies are compared with the retained checkout, not assumed current from their local directory URL. Wheel-only, VCS-only metadata, uninspected revisions and other installation layouts are not yet auto-discovered.
+Verification uses Python 3.12+, ordinary `scarcity_router.control_server` import resolution and installed `direct_url.json` checkout provenance, not the unchanged `0.1.0` version. The retained source must have canonical HTTPS origin `https://forgejo.creatidy.com/Creatidy/scarcity-router.git` and HEAD in the exact compatibility set in `scripts/local_runtime.py`. Of the older accepted revisions, only `4925274` supports route-scoped grants, and none exposes the session CSRF token through `GET /control/session`. Inclusion is a source compatibility decision, not live acceptance. Every imported package file and the effective default selector-policy asset must match that Git tree; non-editable installations must contain the packaged policy, and editable installations must retain the source example. Extra or modified code and missing/modified default assets are refused; existing user policy is not inspected or changed. Unrelated checkout docs/tests can be dirty. Non-editable `uv tool` copies are compared with the retained checkout, not assumed current from their local directory URL. Wheel-only, VCS-only metadata, uninspected revisions and other installation layouts are not yet auto-discovered.
 
 This is an offline compatibility/provenance check under a trusted operator-controlled host, Git objects, Python/uv executables and environment, not publisher authentication or dependency auditing. `PYTHONPATH` and `PYTHONHOME` overrides are refused. Protect the runtime, dependencies, source checkout and import environment from modification, including between verification and execution. New SR revisions require explicit Foundry compatibility review and an update to `scripts/local_runtime.py`; startup never follows a mutable branch. Do not reset a checkout containing other work to satisfy this check.
 
 ### Install SR if absent
 
-`make install` uses Git and uv to install the inspected SR pin `87bc785f4c55094b6e081e60b6c336d1f554753f` from a retained checkout into `.foundry-sr/.venv` under this Foundry checkout. It may download Python 3.12 and unlocked build/runtime dependencies. It does not start SR, open its data, install global commands or replace standalone SR. If `.foundry-sr` already exists, Foundry verifies it against the current install pin and never replaces it automatically. A managed runtime at a previous pin is refused by `make install` and by default discovery, even if that revision is still accepted for separately maintained runtimes. To prepare the current runtime after a pin change or interrupted install, stop any server using it, inspect and move aside `.foundry-sr`, then run `make install`. That directory contains the runtime, not the SR server or worker state. Reinstalling the runtime is not a data recovery or data upgrade procedure. For a separately maintained runtime, follow SR's [standalone installation](https://forgejo.creatidy.com/Creatidy/scarcity-router/src/commit/87bc785f4c55094b6e081e60b6c336d1f554753f/README.md#quick-start) and keep its inspected source for discovery.
+`make install` uses Git and uv to install the inspected SR pin `23f87e3b289256de213dcb27ae349d32313956d1` from a retained checkout into `.foundry-sr/.venv` under this Foundry checkout. It may download Python 3.12 and unlocked build/runtime dependencies. It does not start SR, open its data, install global commands or replace standalone SR. If `.foundry-sr` already exists, Foundry verifies it against the current install pin and never replaces it automatically. A managed runtime at a previous pin is refused by `make install` and by default discovery, even if that revision is still accepted for separately maintained runtimes. To prepare the current runtime after a pin change or interrupted install, stop any server using it, inspect and move aside `.foundry-sr`, then run `make install`. That directory contains the runtime, not the SR server or worker state. Reinstalling the runtime is not a data recovery or data upgrade procedure. For a separately maintained runtime, follow SR's [standalone installation](https://forgejo.creatidy.com/Creatidy/scarcity-router/src/commit/23f87e3b289256de213dcb27ae349d32313956d1/README.md#quick-start) and keep its inspected source for discovery.
 
 ### State and onboarding
 
@@ -239,6 +289,12 @@ Build explicitly first; advanced startup uses `--no-build --pull never`:
 make build
 make tls-up LOCAL_TLS_PROJECT=your-tls-project FOUNDRY_ROUTER_HOST=router.example.com FOUNDRY_TLS_DIR=/absolute/protected/tls
 ```
+
+`make build` always builds the current `foundry-sr-mi:23f87e3-local` image,
+regardless of `FOUNDRY_ROUTER_IMAGE` in the environment or `.env`. Startup still
+uses the selected runtime image; if an older or custom image is selected, this
+build does not replace it or make the new image active. Inspect the selected
+image and state before startup, particularly when recovering an older backup.
 
 `make tls-up` calls `scripts/local_tls_up.py --tls` and generates an override of canonical Compose. Supply an existing publicly trusted hostname-matching chain and key as `server.crt` and `server.key` in that absolute directory, readable by the non-root container. `FOUNDRY_ROUTER_HOST` and `FOUNDRY_TLS_DIR` can come from the invoking environment/Make command line or `.env`, resolved by Compose with its normal precedence. Startup adds the operator's primary GID for ordinary Docker, or container group zero for the standard same-user rootless Docker mapping, based on the selected engine's security options. Remote daemons and custom user-namespace mappings are not validated by that choice. Protect directory ancestry and key custody; do not commit certificates, keys or credentials. No certificate issuance, renewal or trust-store modification is performed. A private CA requires a separately accepted trust-bootstrap path; do not bypass verification.
 
@@ -296,7 +352,7 @@ The HTTP listener serves admin/control and inference together; the worker protoc
 
 ## Opt-In MI
 
-The default `Dockerfile.mi` builds the composed server from canonical SR commit `87bc785f4c55094b6e081e60b6c336d1f554753f` with SR's MI dependency pinned to canonical MI commit `d65891668b7e79f7b666c021f02a1b4bf8c4ca9c`. It checks both commit identities during the build. Installing the MI dependency does not activate a publication: `make up` needs no MI inputs for ordinary use. The base image, OS packages and other Python dependencies are not locked; this is not a reproducible or released image. The stock upstream SR Dockerfile does not install MI. Earlier image evidence applies only to the revisions tested.
+The default `Dockerfile.mi` builds the composed server from canonical SR commit `23f87e3b289256de213dcb27ae349d32313956d1` with SR's MI dependency pinned to canonical MI commit `d65891668b7e79f7b666c021f02a1b4bf8c4ca9c`. The build checks both commit identities. This SR revision includes [route-scoped grants](https://forgejo.creatidy.com/Creatidy/scarcity-router/pulls/293) and [session-bound CSRF for machine administrators](https://forgejo.creatidy.com/Creatidy/scarcity-router/issues/297). Installing the MI dependency does not activate a publication: `make up` needs no MI inputs for ordinary use. The base image, OS packages and other Python dependencies are not locked; this is not a reproducible or released image. The stock upstream SR Dockerfile does not install MI. Earlier image evidence applies only to the revisions tested.
 
 Prepare a separate operator-owned absolute directory under an operator-owned mode `0700` parent, following the same protected ancestry rules as the local leaf. The MI directory must be mode `0750`, owned by the operator's UID and primary GID, with exactly named `trust.json` and `publication.json` regular, single-link files owned by that UID/GID and mode `0640`; symlinks and ACLs are refused. Create a valid SR `--mi-config` document with its `publication` set to `/run/foundry/mi/publication.json`, and independently review its reference, scope and exact model bindings against the actual publication and SR catalog. The complete strict schema is defined by SR's `scarcity_router/mi_server_config.py`; the upstream `tests/test_mi_server_config.py` and `tests/test_mi_consumer.py` provide synthetic examples, not real model facts. Do not derive trust merely from an unverified publication.
 
@@ -316,12 +372,12 @@ The independent digest check is a startup check, not publisher authentication or
 
 ## Upgrade, backup and recovery
 
-The default image at SR `f23ac35` uses server-store schema 6; the historical Foundry image at SR `f96d58e` uses schema 4. Opening schema-4 state with the new server can migrate it. Current SR can validate worker TLS before opening the store, but opens and migrates the store before HTTP TLS initialization and listener binding. If MI is enabled, the current server activates it after binding the configured sockets and before serving traffic. A failed startup or health wait is not evidence of unchanged data and does not trigger rollback.
+The default image at SR `23f87e3` uses server-store schema 9, as do `4925274` and `87bc785`, while historical SR `f23ac35` uses schema 6 and `f96d58e` uses schema 4. Opening older state can migrate it. Equal schema numbers do not establish that an older server safely understands newer route-scoped grants: do not point an older binary at state used by the new server. Current SR can validate worker TLS before opening the store, but opens and migrates the store before HTTP TLS initialization and listener binding. If MI is enabled, the current server activates it after binding the configured sockets and before serving traffic. A failed startup or health wait is not evidence of unchanged data and does not trigger rollback.
 
 1. Identify the exact project, old image and state volume, stop its router (`docker compose stop router`, selecting the same project when nondefault), and verify it is stopped before updating or rebuilding. Coordinate workers and unresolved execution; stopping is not rollback of external effects.
 2. Make and verify an offline backup of the entire `/data` volume, not just one SQLite file, with permissions and all identity/configuration/worker state intact. Retain the old inspected image, exact settings and separately protected MI/TLS inputs and keys. Backups contain credentials/private data; do not upload or expose them. Foundry supplies no automated backup/restore command or proven recovery service.
 3. Only after the backup is verified, update the selected source/image and use the appropriate startup path. Inspect migration, authentication, retained identity/configuration and actual operation. Neither Compose health nor synthetic migration fixtures establish a safe upgrade on the target host.
-4. For rollback, stop the new server and preserve its data for investigation. Restore the verified pre-upgrade backup into a separate recovery volume/location and select the compatible old image/configuration; never point a schema-4 binary at schema-6 state or edit version markers. **Restoring the old backup loses writes made after that backup.** Reconcile external effects separately; no automatic downgrade, merge of histories or lossless rollback is promised.
+4. For rollback, stop the new server and preserve its data for investigation. Restore the verified pre-upgrade backup into a separate recovery volume/location and select the compatible old image/configuration; never point an older binary at newer state or edit version markers. **Restoring the old backup loses writes made after that backup**, including new grants; separately revoke or reconcile any credentials and external effects as appropriate. No automatic downgrade, merge of histories or lossless rollback is promised.
 
 Workers own separate credentials and runtime state; preserve those separately where installed. Worker credentials are bound to the exact `srw`/`srws` origin, including scheme and port. Changing TLS to local plaintext is not an automatic identity migration: follow SR's supported pairing procedure for the new origin, retaining the old state/settings for rollback. Never edit stored origins or transfer private credentials to make a transport change appear seamless.
 

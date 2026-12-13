@@ -24,7 +24,7 @@ import tls_check
 LOCAL_COMMAND = ["--host=0.0.0.0", "--port=8787", "--data-dir=/data",
                  "--local-container-http", "--worker-listen-host=0.0.0.0",
                  "--worker-listen-port=8790"]
-DEFAULT_IMAGE = "foundry-sr-mi:87bc785-local"
+DEFAULT_IMAGE = "foundry-sr-mi:23f87e3-local"
 IMAGE_ID = "sha256:" + "a" * 64
 INFO_COMMAND = ["docker", "info", "--format", "{{json .SecurityOptions}}"]
 TLS_KEYS = ("TLS_DEST", "FOUNDRY_TLS_DIR", "FOUNDRY_ROUTER_HOST")
@@ -155,6 +155,12 @@ class LocalHTTPStartupTests(unittest.TestCase):
     def test_custom_image_uses_inspected_id_without_build(self):
         self.config["services"]["router"]["image"] = "operator/router:custom"
         self.images[0]["Config"]["Healthcheck"]["Test"] = ["CMD-SHELL", "probe"]
+        self.assertEqual(0, local_tls_up.local_http_main())
+        self.assertEqual(["environment", "config", "inspect", "up"], self.stages)
+        self.assertEqual(IMAGE_ID, self.overrides[0]["services"]["router"]["image"])
+
+    def test_previous_default_tag_is_not_rebuilt_with_new_source(self):
+        self.config["services"]["router"]["image"] = "foundry-sr-mi:4925274-local"
         self.assertEqual(0, local_tls_up.local_http_main())
         self.assertEqual(["environment", "config", "inspect", "up"], self.stages)
         self.assertEqual(IMAGE_ID, self.overrides[0]["services"]["router"]["image"])
@@ -661,6 +667,25 @@ class StartupDispatchAndTLSTests(unittest.TestCase):
 
 
 class MakeStartupTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("make", path=os.defpath), "GNU Make is unavailable")
+    def test_build_uses_current_image_even_when_runtime_tag_is_selected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            docker = directory / "docker"
+            docker.write_text('#!/bin/sh\nprintf "%s\\n" "$FOUNDRY_ROUTER_IMAGE"\n')
+            docker.chmod(0o700)
+            for selection in (None, "foundry-sr-mi:4925274-local"):
+                with self.subTest(runtime_image=selection):
+                    env = {"PATH": str(directory) + os.pathsep + os.defpath}
+                    args = ["make", "--silent", "--no-print-directory", "-f", str(ROOT / "Makefile"), "build"]
+                    if selection:
+                        (directory / ".env").write_text("FOUNDRY_ROUTER_IMAGE=" + selection + "\n")
+                        env["FOUNDRY_ROUTER_IMAGE"] = selection
+                        args.append("FOUNDRY_ROUTER_IMAGE=" + selection)
+                    result = subprocess.run(args, cwd=directory, env=env, capture_output=True,
+                                            check=True, text=True, timeout=30)
+                    self.assertEqual(DEFAULT_IMAGE, result.stdout.strip())
+
     @unittest.skipUnless(shutil.which("make", path=os.defpath), "GNU Make is unavailable")
     def test_public_targets_select_their_startup_mode(self):
         for target, mode in (("up", "--local-http"), ("tls-up", "--tls")):

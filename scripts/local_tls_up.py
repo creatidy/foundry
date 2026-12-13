@@ -377,7 +377,7 @@ def local_http_main(*, setup_id=None):
         expected = os.environ.get("FOUNDRY_MI_IMAGE_ID", "")
         if mi_dir or digest or expected:
             validate_mi(mi_dir, digest)
-        if router["image"] in ("foundry-sr-mi:4925274-local", "foundry-first-router:4925274-local"):
+        if router["image"] in ("foundry-sr-mi:23f87e3-local", "foundry-first-router:23f87e3-local"):
             verify_test_engine()
             subprocess.run(base + ["build", "router"], check=True, timeout=900)
         verify_test_engine()

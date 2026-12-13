@@ -12,6 +12,10 @@ export MODEL MINIMUM_CONTEXT
 first-run:
 	@python3 scripts/first_run.py
 
+.PHONY: setup-model first-task
+setup-model first-task:
+	@python3 -I scripts/setup_model.py $@
+
 kilo:
 	@python3 scripts/router_kilo.py
 
@@ -52,7 +56,7 @@ tls-check:
 	@python3 scripts/tls_check.py
 
 build:
-	FOUNDRY_ROUTER_IMAGE=foundry-sr-mi:4925274-local $(COMPOSE) build router
+	FOUNDRY_ROUTER_IMAGE=foundry-sr-mi:23f87e3-local $(COMPOSE) build router
 
 up:
 	@python3 scripts/local_tls_up.py --local-http

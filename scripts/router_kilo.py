@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 from first_run import binary, private_directory, profile_env, save_json, setup_directory
 from issue_work import Router, WorkflowError, request_json, router_origin
@@ -20,10 +21,51 @@ STRATA = "http://127.0.0.1:8080"
 QWEN = {name: "qwen4-35b-a3b-custom-qwen4-35b-a3b-" + name.removeprefix("qwen4-")
          for name in ("qwen4-compact", "qwen4-balanced")}
 COMPACT_PIN = f"sr-pin:strata-compact/strata/{QWEN['qwen4-compact']}/unconfigured"
+FIXED_COMPACT = re.compile(
+    rf"sr-pin:[A-Za-z0-9_.:-]+/strata/{re.escape(QWEN['qwen4-compact'])}/(none|low|high|xhigh)"
+)
+RECOVERY = "Check the local route grant and current Compact evidence in SR, then restart make kilo."
 
 
-def catalog(origin, key, *, allow_empty=False):
-    response = request_json(origin + "/v1/models", token=key, stage="SR model discovery")
+def compact_choices(extension):
+    # SR #290: these efforts are fixed by the exact pin, not bare-model variants.
+    if (not isinstance(extension, dict) or type(extension.get('capabilities_version')) is not int
+            or extension['capabilities_version'] != 1 or not isinstance(extension.get('pinned_routes'), list)):
+        print(f"Unsupported SR Compact catalog; expected capabilities v1. {RECOVERY}", file=sys.stderr)
+        return {}
+    choices = {}
+    seen = set()
+    for row in extension['pinned_routes']:
+        pin = row.get('model') if isinstance(row, dict) else None
+        match = FIXED_COMPACT.fullmatch(pin) if isinstance(pin, str) else None
+        if not match:
+            print(f"Skipping unknown SR pin. {RECOVERY}", file=sys.stderr)
+            continue
+        if pin in seen:
+            raise WorkflowError(f"Duplicate SR pin. {RECOVERY}")
+        seen.add(pin)
+        effort = match[1]
+        label, reasoning = row.get('label'), row.get('reasoning')
+        limits = {"context": row.get('total_context_window_tokens'),
+                  "input": row.get('effective_input_limit_tokens'),
+                  "output": row.get('effective_output_limit_tokens')}
+        if (not isinstance(label, str) or not label.strip() or not label.isprintable()
+                or '{' in label or 'sr-pin:' in label or not isinstance(reasoning, dict)
+                or reasoning.get('mode') != 'enumerated' or reasoning.get('allowed_levels') != [effort]
+                or row.get('reasoning_effort') != effort or row.get('default_reasoning_effort') != effort
+                or row.get('request_scope') is not None or row.get('output_limit_control') is False
+                or not all(type(n) is int and 0 < n < 2**53 for n in limits.values())):
+            print(f"Skipping stale or incomplete Compact evidence. {RECOVERY}", file=sys.stderr)
+            continue
+        choices[pin] = {"name": f"{label} (thinking: {effort})", "limit": limits}
+    return choices
+
+
+def catalog(origin, key, *, allow_empty=False, include_fixed=False):
+    try:
+        response = request_json(origin + "/v1/models", token=key, stage="SR model discovery")
+    except WorkflowError as error:
+        raise WorkflowError(f"{error}. {RECOVERY}") from None
     models = {}
     for row in model_rows(response):
         if not isinstance(row, dict):
@@ -31,9 +73,11 @@ def catalog(origin, key, *, allow_empty=False):
         model, metadata = row.get("id"), row.get("x_scarcity_router")
         if (isinstance(model, str) and MODEL_ID.fullmatch(model) and not model.startswith("sr-pin:")
                 and isinstance(metadata, dict) and metadata.get("kind") == "logical_model"):
-            models[model] = metadata
+            models[model] = {"name": model}
+    if include_fixed and 'x_scarcity_router' in response:
+        models.update(compact_choices(response['x_scarcity_router']))
     if not models and not allow_empty:
-        raise WorkflowError("SR lists no logical models for this key. Check that the source is ready, adopted, and granted to this client.")
+        raise WorkflowError(f"SR lists no usable models for this key. Check source readiness and adoption. {RECOVERY}")
     return models
 
 
@@ -52,23 +96,31 @@ def model_rows(response):
     return (row for row in rows if isinstance(row, dict))
 
 
-def launch(kilo, root, origin, key, model):
+def launch(kilo, root, origin, key, model, *, fixed=None):
     env = profile_env(private_directory(root / "router-client"))
     config_dir = private_directory(Path(env["XDG_CONFIG_HOME"]) / "kilo")
-    name = "Qwen4 Compact" if model == COMPACT_PIN else model
+    entry = fixed or {"name": "Qwen4 Compact" if model == COMPACT_PIN else model}
     model_ref = f"{PROVIDER}/{model}"
     config = {
         "enabled_providers": [PROVIDER], "autoupdate": False, "share": "disabled",
         "model": model_ref, "small_model": model_ref,
         "provider": {PROVIDER: {"npm": "@ai-sdk/openai-compatible", "name": "Foundry / Scarcity Router",
                                 "options": {"baseURL": origin + "/v1", "apiKey": "{env:FOUNDRY_SR_INFERENCE_KEY}"},
-                                 "models": {model: {"name": name}}}},
+                                 "models": {model: entry}}},
         "permission": {"bash": "ask", "edit": "ask", "external_directory": "ask", "webfetch": "ask", "websearch": "ask"},
     }
-    save_json(config_dir / "kilo.json", config)
     env.update(FOUNDRY_SR_INFERENCE_KEY=key, KILO_DISABLE_MODELS_FETCH="1")
-    print(f"Workspace: {Path.cwd()}\nProvider: Scarcity Router ({origin})\nModel: {name}", flush=True)
-    return subprocess.run([kilo, "--pure", str(Path.cwd()), "--model", model_ref], env=env, check=False).returncode
+    print(f"Workspace: {Path.cwd()}\nProvider: Scarcity Router ({origin})\nModel: {entry['name']}", flush=True)
+    command = [kilo, "--pure", str(Path.cwd()), "--model", model_ref]
+    if fixed:
+        print(f"Target: {model}\nIf refused: {RECOVERY}", flush=True)
+        # Keep session data, but never merge a previous launch's routes into this one.
+        with tempfile.TemporaryDirectory(dir=env['TMPDIR']) as directory:
+            env['XDG_CONFIG_HOME'] = directory
+            save_json(private_directory(Path(directory) / 'kilo') / 'kilo.json', config)
+            return subprocess.run(command, env=env, check=False).returncode
+    save_json(config_dir / "kilo.json", config)
+    return subprocess.run(command, env=env, check=False).returncode
 
 
 def main(argv=None):
@@ -120,22 +172,26 @@ def main(argv=None):
         if args.model == "strata-compact":
             catalog(origin, key, allow_empty=True)  # Authenticate without inference.
             return launch(kilo, setup_directory(), origin, key, COMPACT_PIN)
-        models = catalog(origin, key)
+        models = catalog(origin, key, include_fixed=not args.model)
         model = QWEN.get(args.model, args.model)
         if model and model not in models:
             raise WorkflowError(f"{model} is not in this client's SR catalog. Available: {', '.join(sorted(models))}")
         if not model:
             options = sorted(models)
             for idx, item in enumerate(options, 1):
-                print(f"  {idx}. {item}")
+                print(f"  {idx}. {models[item]['name']}")
+                if item.startswith('sr-pin:'):
+                    print(f"     Target: {item}")
             if not sys.stdin.isatty():
-                raise WorkflowError("Choose an exact SR model with make kilo MODEL=<id>")
+                raise WorkflowError("Use a terminal for fixed efforts or make kilo MODEL=<logical id>")
             choice = input("SR model number (Enter to cancel): ").strip()
             if not choice:
                 return 0
             if not re.fullmatch(r"[0-9]{1,6}", choice) or not 1 <= int(choice) <= len(options):
                 raise WorkflowError("Model number is outside the displayed catalog")
             model = options[int(choice) - 1]
+            if model.startswith('sr-pin:'):
+                return launch(kilo, setup_directory(), origin, key, model, fixed=models[model])
         print("Use a key scoped only to the intended model or local source. Prompts can consume configured capacity or quota.")
         return launch(kilo, setup_directory(), origin, key, model)
     except (WorkflowError, OSError, ValueError, EOFError) as error:

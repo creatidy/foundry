@@ -63,11 +63,20 @@ class RouterKiloTests(unittest.TestCase):
                     "limit": {"context": 262144, "input": 8192, "output": output}}})
                 extension["pinned_routes"].remove(row)
             self.assertEqual(router_kilo.main([]), 1)
+            # SR omits the extension entirely after the last attestation is withdrawn.
+            del response["x_scarcity_router"]
+            response["data"] = [{"id": "ordinary", "x_scarcity_router": {"kind": "logical_model"}}]
+            with patch("builtins.input", return_value=""):
+                self.assertEqual(router_kilo.main([]), 0)
+            self.assertEqual(len(configs), 2)
+            self.assertIn("No verified Compact thinking choices", errors.getvalue())
+            self.assertEqual(router_kilo.main([]), 0)
+            self.assertEqual(list(configs[-1][1]), ["ordinary"])
             request.side_effect = router_kilo.WorkflowError("HTTP 403")
             self.assertEqual(router_kilo.main([]), 1)
             self.assertIn("HTTP 403", errors.getvalue())
             self.assertIn("restart make kilo", errors.getvalue())
-            self.assertEqual(len(configs), 2)
+            self.assertEqual(len(configs), 3)
 
     def test_unverified_choices_never_become_selectable(self):
         off = compact("none")

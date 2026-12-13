@@ -76,6 +76,9 @@ def catalog(origin, key, *, allow_empty=False, include_fixed=False):
             models[model] = {"name": model}
     if include_fixed and 'x_scarcity_router' in response:
         models.update(compact_choices(response['x_scarcity_router']))
+    elif include_fixed and models:
+        print(f"No verified Compact thinking choices advertised. Check SR capability v1 support. {RECOVERY}",
+              file=sys.stderr)
     if not models and not allow_empty:
         raise WorkflowError(f"SR lists no usable models for this key. Check source readiness and adoption. {RECOVERY}")
     return models

@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,86 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import router_kilo
 
 
+def compact(effort):
+    return {
+        "model": f"sr-pin:local-{effort}/strata/qwen4-35b-a3b-custom-qwen4-35b-a3b-compact/{effort}",
+        "label": "Strata (local Qwen4 Compact)", "reasoning_effort": effort,
+        "default_reasoning_effort": effort, "reasoning": {"mode": "enumerated", "allowed_levels": [effort]},
+        "total_context_window_tokens": 262144, "effective_input_limit_tokens": 8192,
+        "effective_output_limit_tokens": 256, "output_limit_control": None,
+        "minimum_request_output_limit_tokens": None,
+    }
+
+
 class RouterKiloTests(unittest.TestCase):
+    def test_fixed_effort_refresh_uses_only_current_selection_and_its_limits(self):
+        high, off = compact("high"), compact("none")
+        high["effective_output_limit_tokens"] = 512
+        extension = {"capabilities_version": 1, "pinned_routes": [high, off]}
+        response = {"data": [], "x_scarcity_router": extension}
+        configs = []
+
+        def inspect(command, *, env, check):
+            path = Path(env["XDG_CONFIG_HOME"]) / "kilo/kilo.json"
+            text = path.read_text()
+            self.assertNotIn("synthetic-key", text)
+            config = json.loads(text)
+            self.assertEqual(config["model"], command[-1])
+            self.assertEqual(config["model"], config["small_model"])
+            self.assertEqual(config["enabled_providers"], ["foundry-sr"])
+            self.assertNotIn("agent", config)
+            self.assertEqual(config["permission"]["bash"], "ask")
+            provider = config["provider"]["foundry-sr"]
+            self.assertEqual(provider["options"]["baseURL"], "http://127.0.0.1:18887/v1")
+            self.assertEqual(config["model"], "foundry-sr/" + next(iter(provider["models"])))
+            configs.append((path, provider["models"]))
+            return router_kilo.subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {
+                "FOUNDRY_SETUP_DIR": root, "FOUNDRY_SR_INFERENCE_KEY": "synthetic-key",
+                "FOUNDRY_ROUTER_ORIGIN": "http://127.0.0.1:18887"}, clear=True), \
+                patch.object(router_kilo, "binary", return_value="/bin/kilo"), \
+                patch.object(router_kilo, "request_json", return_value=response) as request, \
+                patch.object(router_kilo.subprocess, "run", side_effect=inspect), \
+                patch.object(sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value="1"), \
+                patch("sys.stderr", new_callable=io.StringIO) as errors:
+            for row, output in [(high, 512), (off, 256)]:
+                self.assertEqual(router_kilo.main([]), 0)
+                path, models = configs[-1]
+                self.assertFalse(path.exists())
+                self.assertEqual(models, {row["model"]: {
+                    "name": f"Strata (local Qwen4 Compact) (thinking: {row['reasoning_effort']})",
+                    "limit": {"context": 262144, "input": 8192, "output": output}}})
+                extension["pinned_routes"].remove(row)
+            self.assertEqual(router_kilo.main([]), 1)
+            # SR omits the extension entirely after the last attestation is withdrawn.
+            del response["x_scarcity_router"]
+            response["data"] = [{"id": "ordinary", "x_scarcity_router": {"kind": "logical_model"}}]
+            with patch("builtins.input", return_value=""):
+                self.assertEqual(router_kilo.main([]), 0)
+            self.assertEqual(len(configs), 2)
+            self.assertIn("No verified Compact thinking choices", errors.getvalue())
+            self.assertEqual(router_kilo.main([]), 0)
+            self.assertEqual(list(configs[-1][1]), ["ordinary"])
+            request.side_effect = router_kilo.WorkflowError("HTTP 403")
+            self.assertEqual(router_kilo.main([]), 1)
+            self.assertIn("HTTP 403", errors.getvalue())
+            self.assertIn("restart make kilo", errors.getvalue())
+            self.assertEqual(len(configs), 3)
+
+    def test_unverified_choices_never_become_selectable(self):
+        off = compact("none")
+        invalid = [compact("medium"), dict(off, reasoning_effort=None), dict(off, default_reasoning_effort="low"),
+                   dict(off, total_context_window_tokens=None), dict(off, effective_input_limit_tokens=None),
+                   dict(off, label="{env:FOUNDRY_SR_INFERENCE_KEY}"),
+                   dict(off, reasoning={"mode": "on_off", "allowed_levels": []}),
+                   dict(off, reasoning={"mode": "unknown", "allowed_levels": []})]
+        with patch("sys.stderr", new_callable=io.StringIO) as errors:
+            for row in invalid:
+                self.assertFalse(router_kilo.compact_choices({"capabilities_version": 1, "pinned_routes": [row]}))
+            self.assertFalse(router_kilo.compact_choices({"capabilities_version": 2, "pinned_routes": [off]}))
+            self.assertIn("expected capabilities v1", errors.getvalue())
+
     def test_explicit_compact_uses_visible_router_and_never_uses_an_alias(self):
         with patch.dict(os.environ, {"FOUNDRY_SR_INFERENCE_KEY": "test"}, clear=True), \
                 patch.object(router_kilo, "binary", return_value="/bin/kilo"), \

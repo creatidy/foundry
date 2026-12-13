@@ -60,10 +60,22 @@ store. This workflow does not open a running Router's database.
 For development **through Scarcity Router**, run `make kilo` in the Foundry
 checkout. It discovers the Linux CLI (including the VS Code WSL bundle), asks
 for a dedicated Router inference key if one is not supplied as
-`FOUNDRY_SR_INFERENCE_KEY`, and lists the client's logical models. The isolated
+`FOUNDRY_SR_INFERENCE_KEY`, and lists the client's logical models and verified
+Compact choices. The isolated
 Kilo profile has SR as its only provider. The default SR origin is
 `http://127.0.0.1:8787`; set `FOUNDRY_ROUTER_ORIGIN` for another provisioned SR.
 
+- For **Compact thinking**, use `make kilo` without `MODEL` in a terminal.
+  Choose the numbered label and effort after checking the target diagnostic.
+  This needs an inference key scoped to the intended local Strata resources
+  on the visible Router with [SR #290](https://forgejo.creatidy.com/Creatidy/scarcity-router/issues/290)
+  (newer than the bundled pin), build attestation and current window, input
+  and output evidence. SR fixes one effort per pin, including literal `none`
+  for thinking off. Kilo uses that exact pin without an effort override;
+  there is no generic variant picker or bare-model equivalent. Exit Kilo and
+  rerun `make kilo` to refresh or change effort. Only the chosen route enters
+  the temporary config. If missing or refused, check the grant, capability
+  version (v1), evidence and readiness on that Router before retrying.
 - `make strata-models` checks whether Strata on `127.0.0.1:8080` advertises Qwen4
   Compact and Balanced. It sends no prompt and does not change model registration.
 - `make kilo MODEL=qwen4-compact` selects Compact by its exact upstream model
@@ -74,7 +86,8 @@ Kilo profile has SR as its only provider. The default SR origin is
   evidence for feature-bearing requests; `/v1/models` does not prove streaming
   or tool use. MI needs a separate matching publication and binding.
 - `make kilo MODEL=strata-compact` explicitly targets the registered local
-  `strata-compact` resource even before logical-model adoption. Reuse an
+  `strata-compact` resource with its native default (not a thinking choice)
+  even before logical-model adoption. Reuse an
   inference key scoped to the local Strata route. The launcher checks the key
   without inference; Router still enforces admission when a prompt is sent.
   For an existing native Router using the `strata-local` endpoint on port

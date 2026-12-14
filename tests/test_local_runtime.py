@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 import fcntl
+import hashlib
 import importlib.util
 import io
 import json
@@ -184,10 +185,57 @@ class LocalRuntimeTests(unittest.TestCase):
             runtime.install()
         self.assertFalse((self.root / ".foundry-sr").exists())
 
+    @patch.object(runtime, 'MI_MANIFEST', hashlib.sha256(
+        b'100644 blob e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\t__init__.py\n').hexdigest())
+    def test_mi_requires_canonical_revision_and_unmodified_package(self):
+        self.assertFalse(runtime.mi_installed(self.python))
+        site = next((self.python.parent.parent / 'lib').glob('python*/site-packages'))
+        package = site / 'model_intelligence'
+        package.mkdir()
+        module = package / '__init__.py'
+        module.write_bytes(b'')
+        metadata = site / 'model_intelligence-0.1.0.dist-info'
+        metadata.mkdir()
+        direct = metadata / 'direct_url.json'
+        for url, revision in [('https://example.invalid', runtime.MI_REVISION),
+                              (runtime.MI_URL, '0' * 40), (runtime.MI_URL, runtime.MI_REVISION)]:
+            direct.write_text(json.dumps({'url': url, 'vcs_info': {'vcs': 'git', 'commit_id': revision}}))
+            if url == runtime.MI_URL and revision == runtime.MI_REVISION:
+                self.assertTrue(runtime.mi_installed(self.python))
+                module.write_bytes(b'# modified')
+            with self.assertRaisesRegex(ValueError, 'MI provenance'):
+                runtime.mi_installed(self.python)
+
+    def test_same_sr_without_mi_upgrades_from_previous_active_directory(self):
+        runtime.ACCEPTED.add(runtime.INSTALL_REVISION)
+        versions = self.root / '.foundry-runtimes'
+        old = versions / runtime.INSTALL_REVISION
+        old.mkdir(parents=True)
+        (versions / 'active').write_text(old.name)
+        data = runtime.server_data_dir()
+        data.mkdir(parents=True)
+        (data / 'server-state.sqlite3').write_bytes(b'state')
+        new = versions / runtime.RUNTIME_ID
+        new.mkdir()
+        def verify(python):
+            return python.parent.parent, python.parents[2], runtime.INSTALL_REVISION
+
+        with (patch.object(runtime, 'verify', side_effect=verify), patch.object(runtime, 'run'),
+              patch.object(runtime, 'mi_installed', return_value=False) as mi,
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+            self.assertEqual(runtime.discover()[1], old)
+            with self.assertRaisesRegex(ValueError, 'lacks MI'):
+                runtime.update()
+            self.assertEqual(runtime.managed_checkout(), old)
+            mi.side_effect = lambda python: python.parents[2] == new
+            self.assertEqual(runtime.update()[1], new)
+            self.assertEqual(runtime.discover()[1], new)
+            self.assertTrue(old.is_dir())
+
     def test_update_requires_offline_store_and_switches_only_after_verification(self):
         old = self.root / '.foundry-sr'
         old.mkdir()
-        new = self.root / '.foundry-runtimes' / runtime.INSTALL_REVISION
+        new = self.root / '.foundry-runtimes' / runtime.RUNTIME_ID
         os.environ['XDG_DATA_HOME'] = 'relative'
         data = self.base / 'home/.local/share/scarcity-router/server'
         data.mkdir(parents=True)
@@ -199,7 +247,8 @@ class LocalRuntimeTests(unittest.TestCase):
             path = python.parents[2]
             return path / '.venv', path, self.revision if path == old else runtime.INSTALL_REVISION
 
-        with patch.object(runtime, 'verify', side_effect=verify), redirect_stdout(io.StringIO()):
+        with (patch.object(runtime, 'verify', side_effect=verify), redirect_stdout(io.StringIO()),
+              patch.object(runtime, 'mi_installed', return_value=True)):
             with patch.dict(os.environ, HOME='relative'):
                 with self.assertRaisesRegex(ValueError, 'absolute HOME'):
                     runtime.update()
@@ -236,6 +285,7 @@ class LocalRuntimeTests(unittest.TestCase):
               patch.object(runtime.shutil, "which", side_effect=lambda name: "/tools/" + name),
               patch.object(runtime.subprocess, "run") as execute,
               patch.object(runtime, "run", return_value=pin) as read_git,
+              patch.object(runtime, 'mi_installed', return_value=True),
               patch.object(runtime, "verify", return_value=(python.parent.parent, checkout, pin)) as verify):
             self.assertEqual(runtime.install(), (python, checkout, pin))
             self.assertEqual(runtime.discover(), (python, checkout, pin))
@@ -252,7 +302,7 @@ class LocalRuntimeTests(unittest.TestCase):
                  cwd=self.root, env=clean_env, check=True, timeout=300),
             call(["/tools/uv", "--no-config", "venv", "--python", "3.12", str(python.parent.parent)],
                  cwd=self.root, env=clean_env, check=True, timeout=300),
-            call(["/tools/uv", "--no-config", "pip", "install", "--no-python-downloads", "--python", str(python), str(checkout)],
+            call(["/tools/uv", "--no-config", "pip", "install", "--no-python-downloads", "--python", str(python), str(checkout) + '[mi]'],
                  cwd=self.root, env=clean_env, check=True, timeout=300),
         ])
         self.assertEqual(checkout.stat().st_mode & 0o777, 0o700)

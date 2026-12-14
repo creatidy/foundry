@@ -73,6 +73,26 @@ class SetupTests(unittest.TestCase):
             setup.guide(self.root, self.fd, None, self.root.parent, True)
         self.assertEqual(self.task.call_count, 2)
 
+    def test_reuse_with_relative_xdg_uses_same_home_store(self):
+        self.path = self.root / '.foundry-local-model/client.json'
+        data = self.root / '.local/share/scarcity-router/server'
+        data.mkdir(parents=True)
+        with (patch.dict(os.environ, clear=True, HOME=str(self.root), XDG_DATA_HOME=str(self.root / '.local/share')),
+              patch.object(setup.local_runtime, 'discover', return_value=(
+                  'python', None, setup.local_runtime.INSTALL_REVISION)),
+              patch.object(setup, 'check_listener') as listener,
+              patch.object(sys, 'argv', ['setup_model.py', 'setup-model']),
+              patch.object(sys.stdin, 'isatty', return_value=True),
+              patch.object(sys.stdout, 'isatty', return_value=True),
+              patch.object(sys.stderr, 'isatty', return_value=True)):
+            self.assertEqual(setup.main(), 0)
+            os.environ['XDG_DATA_HOME'] = 'relative'
+            sys.argv[1] = 'first-task'
+            self.assertEqual(setup.main(), 0)
+            listener.assert_called_with(data, 'python')
+            self.assertEqual(self.issued, 1)
+            self.assertTrue(self.task.call_args.kwargs['execute'])
+
     def test_lost_response_stops_reissue(self):
         self.lost = True
         with self.assertRaises(TimeoutError):

@@ -1,6 +1,7 @@
 """Real Python/Git discovery fixtures; no SR server, user state or network."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import fcntl
 import importlib.util
 import io
 import json
@@ -22,8 +23,8 @@ spec.loader.exec_module(runtime)
 
 
 class AcceptedRevisionsTests(unittest.TestCase):
-    def test_fresh_install_uses_revision_with_session_bound_csrf(self):
-        self.assertEqual("23f87e3b289256de213dcb27ae349d32313956d1", runtime.INSTALL_REVISION)
+    def test_fresh_install_uses_revision_with_revoked_client_cleanup(self):
+        self.assertEqual("073daee247069994a9001f9b71e17b6a2e3fc811", runtime.INSTALL_REVISION)
         self.assertIn(runtime.INSTALL_REVISION, runtime.ACCEPTED)
 
     def test_previous_supported_revisions_are_accepted_for_discovery(self):
@@ -31,7 +32,8 @@ class AcceptedRevisionsTests(unittest.TestCase):
                          "dc74c0f015551f075bc45ee15bdb0cf0705c91b5",
                          "f23ac3569066e359bc0f7045631436a1eab64a6d",
                          "87bc785f4c55094b6e081e60b6c336d1f554753f",
-                         "4925274ece1842e20125e258b8591c2107239f61"):
+                         "4925274ece1842e20125e258b8591c2107239f61",
+                         "23f87e3b289256de213dcb27ae349d32313956d1"):
             with self.subTest(revision=revision):
                 self.assertIn(revision, runtime.ACCEPTED)
 
@@ -181,6 +183,47 @@ class LocalRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires Git and uv"):
             runtime.install()
         self.assertFalse((self.root / ".foundry-sr").exists())
+
+    def test_update_requires_offline_store_and_switches_only_after_verification(self):
+        old = self.root / '.foundry-sr'
+        old.mkdir()
+        new = self.root / '.foundry-runtimes' / runtime.INSTALL_REVISION
+        os.environ['XDG_DATA_HOME'] = 'relative'
+        data = self.base / 'home/.local/share/scarcity-router/server'
+        data.mkdir(parents=True)
+        db = data / 'server-state.sqlite3'
+        db.write_bytes(b'original state')
+        runtime.ACCEPTED.add(runtime.INSTALL_REVISION)
+
+        def verify(python):
+            path = python.parents[2]
+            return path / '.venv', path, self.revision if path == old else runtime.INSTALL_REVISION
+
+        with patch.object(runtime, 'verify', side_effect=verify), redirect_stdout(io.StringIO()):
+            with patch.dict(os.environ, HOME='relative'):
+                with self.assertRaisesRegex(ValueError, 'absolute HOME'):
+                    runtime.update()
+            fd = os.open(data, os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                with self.assertRaisesRegex(ValueError, 'Stop the running Router'):
+                    runtime.update()
+            finally:
+                os.close(fd)
+            self.assertEqual(list(data.parent.glob('server-backup-*')), [])
+            with self.assertRaisesRegex(ValueError, 'requires Git and uv'):
+                runtime.update()
+            self.assertEqual(runtime.managed_checkout(), old)
+            new.mkdir()
+            with patch.object(runtime, 'run', return_value=''):
+                runtime.update()
+            self.assertEqual(runtime.discover()[1], new)
+            self.assertEqual(runtime.update()[1], new)
+            self.assertTrue(old.is_dir())
+            backups = list(data.parent.glob('server-backup-*/server/server-state.sqlite3'))
+            self.assertEqual(len(backups), 2)
+            db.write_bytes(b'migrated')
+            self.assertTrue(all(path.read_bytes() == b'original state' for path in backups))
 
     def test_install_exact_pin_and_private_path_no_state_or_standalone_changes(self):
         checkout = self.root / ".foundry-sr"

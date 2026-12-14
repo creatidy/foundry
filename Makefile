@@ -31,6 +31,10 @@ issue-work:
 install:
 	@python3 scripts/local_runtime.py --install
 
+.PHONY: update
+update:
+	@python3 scripts/local_runtime.py --update
+
 start:
 	@python3 scripts/local_runtime.py
 

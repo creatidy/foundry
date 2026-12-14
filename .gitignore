@@ -3,6 +3,7 @@
 !.env.example
 .tls/
 /.foundry-sr/
+/.foundry-runtimes/
 certs/
 secrets/
 *.key

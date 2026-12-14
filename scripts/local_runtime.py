@@ -1,6 +1,8 @@
 """Install or select a verified SR environment for the native launcher."""
 
 import argparse
+import filecmp
+import fcntl
 import importlib.util
 import hashlib
 import json
@@ -9,17 +11,19 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from urllib.parse import unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MINIMUM = "925ec06681c7fa085edd5015f57663e85d735768"
-INSTALL_REVISION = "23f87e3b289256de213dcb27ae349d32313956d1"
+INSTALL_REVISION = "073daee247069994a9001f9b71e17b6a2e3fc811"
 ACCEPTED = {MINIMUM, "c67900723cd6ec7430a36dd0357ee17061f811b6",
              "8fc4f91ff1aa4c52f4738d436fc2ac12d0b8acb1",
              "5bd4fa4d65028b46455f63726c2dda7b8e3ca341",
              "dc74c0f015551f075bc45ee15bdb0cf0705c91b5", "87bc785f4c55094b6e081e60b6c336d1f554753f",
-             "4925274ece1842e20125e258b8591c2107239f61", INSTALL_REVISION,
+             "4925274ece1842e20125e258b8591c2107239f61",
+             "23f87e3b289256de213dcb27ae349d32313956d1", INSTALL_REVISION,
              "f23ac3569066e359bc0f7045631436a1eab64a6d"}
 CANONICAL = "https://forgejo.creatidy.com/Creatidy/scarcity-router.git"
 # Repository-local context (git rev-parse --local-env-vars) can override git -C.
@@ -114,14 +118,27 @@ def check_import_environment():
         raise ValueError("unset PYTHONPATH and PYTHONHOME; ordinary SR imports are required")
 
 
-def verified_install(checkout):
+def managed_checkout():
+    versions = ROOT / '.foundry-runtimes'
+    active = versions / 'active'
+    if not os.path.lexists(active):
+        return ROOT / '.foundry-sr'
+    revision = active.read_text().strip()
+    if revision not in ACCEPTED:
+        raise ValueError('unknown active Foundry runtime; inspect .foundry-runtimes')
+    return versions / revision
+
+
+def verified_install(checkout, *, current=True):
     python = checkout / ".venv/bin/python"
     try:
         prefix, source, revision = verify(python)
-        if prefix != (checkout / ".venv").resolve() or source != checkout or revision != INSTALL_REVISION:
+        if prefix != (checkout / ".venv").resolve() or source != checkout:
             raise ValueError("Foundry-installed runtime does not match its pinned checkout")
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f"local SR installation not verified; inspect and move aside {checkout} before retrying") from exc
+    if current and revision != INSTALL_REVISION:
+        raise ValueError(f'SR {revision[:7]} needs {INSTALL_REVISION[:7]}. Stop SR and run make update.')
     return python, source, revision
 
 
@@ -130,7 +147,10 @@ def install():
     check_import_environment()
     if os.environ.get("FOUNDRY_SR_CHECKOUT"):
         raise ValueError("unset FOUNDRY_SR_CHECKOUT to install a Foundry-local runtime")
-    checkout = ROOT / ".foundry-sr"
+    return prepare(managed_checkout())
+
+
+def prepare(checkout):
     if os.path.lexists(checkout):
         return verified_install(checkout)
     git, uv = (shutil.which(name) for name in ("git", "uv"))
@@ -161,12 +181,57 @@ def install():
     return verified_install(checkout)
 
 
+def update():
+    """Keep venv paths stable and publish only a verified offline upgrade."""
+    check_import_environment()
+    if os.getenv('FOUNDRY_SR_CHECKOUT'):
+        raise ValueError('unset FOUNDRY_SR_CHECKOUT; make update only upgrades managed SR')
+    checkout = managed_checkout()
+    if not checkout.is_dir():
+        raise ValueError('No managed SR installation. Use make install for a fresh installation.')
+    existing = verified_install(checkout, current=False)
+    if existing[2] == INSTALL_REVISION:
+        return existing
+    base = Path(os.getenv('XDG_DATA_HOME') or Path.home() / '.local/share')
+    data = base / 'scarcity-router/server'
+    if not base.is_absolute() or data.is_symlink() or not (data / 'server-state.sqlite3').is_file():
+        raise ValueError('Expected existing native SR state; check HOME and XDG_DATA_HOME')
+    fd = os.open(data, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('Stop the running Router with Ctrl+C before make update') from None
+        if any(p.is_symlink() for p in data.rglob('*')):
+            raise ValueError('Refusing to back up linked SR state')
+        backup = Path(tempfile.mkdtemp(prefix='server-backup-', dir=data.parent))
+        shutil.copytree(data, backup / 'server', dirs_exist_ok=False)
+        for path in data.rglob('*'):
+            if path.is_file() and not filecmp.cmp(path, backup / 'server' / path.relative_to(data), shallow=False):
+                raise ValueError('SR backup verification failed')
+        print(f'Offline SR backup: {backup / "server"}', flush=True)
+        versions = ROOT / '.foundry-runtimes'
+        versions.mkdir(mode=0o700, exist_ok=True)
+        candidate = prepare(versions / INSTALL_REVISION)
+        run(['git', '--no-replace-objects', '-C', str(candidate[1]), 'merge-base',
+             '--is-ancestor', existing[2], INSTALL_REVISION], env=git_environment())
+        with tempfile.TemporaryDirectory(dir=versions) as temp:
+            marker = Path(temp) / 'active'
+            marker.write_text(INSTALL_REVISION + '\n')
+            marker.replace(versions / 'active')
+        print('Run make start in this environment. SR will migrate the store on startup.')
+        return candidate
+    finally:
+        os.close(fd)
+
+
 def discover():
     check_import_environment()
     override = os.environ.get("FOUNDRY_SR_CHECKOUT")
-    installed = ROOT / ".foundry-sr"
-    if not override and os.path.lexists(installed):
-        return verified_install(installed)
+    if not override:
+        installed = managed_checkout()
+        if installed != ROOT / '.foundry-sr' or os.path.lexists(installed):
+            return verified_install(installed)
     checkout = Path(override) if override else ROOT.parent / "scarcity-router"
     if not checkout.is_absolute():
         raise ValueError("FOUNDRY_SR_CHECKOUT must be an absolute checkout path")
@@ -205,6 +270,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--install", action="store_true", help="install the pinned checkout-local SR runtime")
+    modes.add_argument("--update", action="store_true", help="back up offline native state and update managed SR")
     modes.add_argument("--bootstrap", action="store_true", help="issue a first administrator claim in a private terminal")
     modes.add_argument("--check", action="store_true", help="verify discovery without starting SR")
     modes.add_argument("--native-mi-check", action="store_true", help=argparse.SUPPRESS)
@@ -230,13 +296,14 @@ def main():
             return 2
         return 0
     try:
-        python, checkout, revision = install() if args.install else discover()
+        action = update if args.update else install if args.install else discover
+        python, checkout, revision = action()
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"Foundry: {exc}", file=sys.stderr)
         return 2
     if not args.bootstrap:
         print(f"SR interpreter: {python}\nSR source: {checkout}\nSR revision: {revision}", flush=True)
-    if not (args.check or args.install):
+    if not (args.check or args.install or args.update):
         launcher = str(ROOT / "scripts/local-start.sh")
         os.chdir(ROOT)
         os.execv(launcher, [launcher, str(python)] + (["--bootstrap"] if args.bootstrap else []))

@@ -18,6 +18,11 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 MINIMUM = "925ec06681c7fa085edd5015f57663e85d735768"
 INSTALL_REVISION = "073daee247069994a9001f9b71e17b6a2e3fc811"
+MI_REVISION = "d65891668b7e79f7b666c021f02a1b4bf8c4ca9c"
+MI_URL = "https://forgejo.creatidy.com/Creatidy/model-intelligence.git"
+# git ls-tree -r <MI_REVISION>:src/model_intelligence | sha256sum
+MI_MANIFEST = "da6281a5453fa6841ee9e5116f74dc8294dd6e137fb88e9dcd51f116686e4cdf"
+RUNTIME_ID = f"{INSTALL_REVISION}-mi-{MI_REVISION}"
 ACCEPTED = {MINIMUM, "c67900723cd6ec7430a36dd0357ee17061f811b6",
              "8fc4f91ff1aa4c52f4738d436fc2ac12d0b8acb1",
              "5bd4fa4d65028b46455f63726c2dda7b8e3ca341",
@@ -113,6 +118,47 @@ def verify(python):
     return Path(evidence["prefix"]).resolve(), checkout, revision
 
 
+def mi_installed(python):
+    probe = '''
+import importlib.metadata, importlib.util, json, sysconfig
+spec = importlib.util.find_spec('model_intelligence')
+try:
+    dist = importlib.metadata.distribution('model-intelligence')
+except importlib.metadata.PackageNotFoundError:
+    if spec is not None:
+        raise
+    print('null')
+else:
+    print(json.dumps([sysconfig.get_path('purelib'), spec.origin,
+                      json.loads(dist.read_text('direct_url.json'))]))
+'''
+    try:
+        evidence = json.loads(run([str(python), '-B', '-c', probe]))
+        if evidence is None:
+            return False
+        site, origin, source = evidence
+        package = Path(site) / 'model_intelligence'
+        vcs = source['vcs_info']
+        if (source['url'] != MI_URL or vcs['vcs'] != 'git' or vcs['commit_id'] != MI_REVISION
+                or not package.is_relative_to(python.parent.parent) or package.is_symlink()
+                or Path(origin) != package / '__init__.py'):
+            raise ValueError
+        manifest = hashlib.sha256()
+        for path in sorted(package.iterdir()):
+            if path.name == '__pycache__':
+                continue
+            if path.is_symlink() or not path.is_file():
+                raise ValueError
+            data = path.read_bytes()
+            blob = hashlib.sha1(f'blob {len(data)}\0'.encode() + data).hexdigest()
+            manifest.update(f'100644 blob {blob}\t{path.name}\n'.encode())
+        if manifest.hexdigest() != MI_MANIFEST:
+            raise ValueError
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
+        raise ValueError('Managed MI provenance or package mismatch; inspect the runtime before use') from exc
+    return True
+
+
 def check_import_environment():
     if os.environ.get("PYTHONPATH") or os.environ.get("PYTHONHOME"):
         raise ValueError("unset PYTHONPATH and PYTHONHOME; ordinary SR imports are required")
@@ -124,12 +170,12 @@ def managed_checkout():
     if not os.path.lexists(active):
         return ROOT / '.foundry-sr'
     revision = active.read_text().strip()
-    if revision not in ACCEPTED:
+    if revision not in ACCEPTED and revision != RUNTIME_ID:
         raise ValueError('unknown active Foundry runtime; inspect .foundry-runtimes')
     return versions / revision
 
 
-def verified_install(checkout, *, current=True):
+def verified_install(checkout, *, current=True, legacy=False):
     python = checkout / ".venv/bin/python"
     try:
         prefix, source, revision = verify(python)
@@ -139,6 +185,11 @@ def verified_install(checkout, *, current=True):
         raise ValueError(f"local SR installation not verified; inspect and move aside {checkout} before retrying") from exc
     if current and revision != INSTALL_REVISION:
         raise ValueError(f'SR {revision[:7]} needs {INSTALL_REVISION[:7]}. Stop SR and run make update.')
+    if current and not mi_installed(python):
+        message = 'Managed SR lacks MI. Stop SR and run make update.'
+        if not legacy or checkout.name == RUNTIME_ID:
+            raise ValueError(message)
+        print(message, file=sys.stderr)
     return python, source, revision
 
 
@@ -173,7 +224,7 @@ def prepare(checkout):
         subprocess.run([uv, "--no-config", "venv", "--python", "3.12", str(python.parent.parent)],
                        cwd=ROOT, env=git_env, check=True, timeout=300)
         subprocess.run(
-            [uv, "--no-config", "pip", "install", "--no-python-downloads", "--python", str(python), str(checkout)],
+            [uv, "--no-config", "pip", "install", "--no-python-downloads", "--python", str(python), str(checkout) + '[mi]'],
             cwd=ROOT, env=git_env, check=True, timeout=300,
         )
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
@@ -201,7 +252,7 @@ def update():
     if not checkout.is_dir():
         raise ValueError('No managed SR installation. Use make install for a fresh installation.')
     existing = verified_install(checkout, current=False)
-    if existing[2] == INSTALL_REVISION:
+    if existing[2] == INSTALL_REVISION and mi_installed(existing[0]):
         return existing
     data = server_data_dir()
     if data.is_symlink() or not (data / 'server-state.sqlite3').is_file():
@@ -222,12 +273,12 @@ def update():
         print(f'Offline SR backup: {backup / "server"}', flush=True)
         versions = ROOT / '.foundry-runtimes'
         versions.mkdir(mode=0o700, exist_ok=True)
-        candidate = prepare(versions / INSTALL_REVISION)
+        candidate = prepare(versions / RUNTIME_ID)
         run(['git', '--no-replace-objects', '-C', str(candidate[1]), 'merge-base',
              '--is-ancestor', existing[2], INSTALL_REVISION], env=git_environment())
         with tempfile.TemporaryDirectory(dir=versions) as temp:
             marker = Path(temp) / 'active'
-            marker.write_text(INSTALL_REVISION + '\n')
+            marker.write_text(RUNTIME_ID + '\n')
             marker.replace(versions / 'active')
         print('Run make start in this environment. SR will migrate the store on startup.')
         return candidate
@@ -241,7 +292,7 @@ def discover():
     if not override:
         installed = managed_checkout()
         if installed != ROOT / '.foundry-sr' or os.path.lexists(installed):
-            return verified_install(installed)
+            return verified_install(installed, legacy=True)
     checkout = Path(override) if override else ROOT.parent / "scarcity-router"
     if not checkout.is_absolute():
         raise ValueError("FOUNDRY_SR_CHECKOUT must be an absolute checkout path")

@@ -210,8 +210,8 @@ def main():
         step = 'Check make runtime-check and the running make start in this checkout and environment.'
         python, _, revision = local_runtime.discover()
         home = Path.home()
-        data = Path(os.getenv('XDG_DATA_HOME') or home / '.local/share') / 'scarcity-router/server'
-        if not data.is_absolute() or not home.is_absolute() or revision != local_runtime.INSTALL_REVISION:
+        data = local_runtime.server_data_dir()
+        if not home.is_absolute() or revision != local_runtime.INSTALL_REVISION:
             raise ValueError
         check_listener(data, python)
         print(f'Router: {ORIGIN}/admin | SR {revision} | state: {ascii(str(data))}')

@@ -181,6 +181,17 @@ def prepare(checkout):
     return verified_install(checkout)
 
 
+def server_data_dir():
+    """Match the native launcher's XDG fallback in local-start.sh."""
+    base = Path(os.getenv('XDG_DATA_HOME', ''))
+    if not base.is_absolute():
+        home = Path(os.getenv('HOME', ''))
+        if not home.is_absolute():
+            raise ValueError('An absolute HOME or XDG_DATA_HOME is required.')
+        base = home / '.local/share'
+    return base / 'scarcity-router/server'
+
+
 def update():
     """Keep venv paths stable and publish only a verified offline upgrade."""
     check_import_environment()
@@ -192,9 +203,8 @@ def update():
     existing = verified_install(checkout, current=False)
     if existing[2] == INSTALL_REVISION:
         return existing
-    base = Path(os.getenv('XDG_DATA_HOME') or Path.home() / '.local/share')
-    data = base / 'scarcity-router/server'
-    if not base.is_absolute() or data.is_symlink() or not (data / 'server-state.sqlite3').is_file():
+    data = server_data_dir()
+    if data.is_symlink() or not (data / 'server-state.sqlite3').is_file():
         raise ValueError('Expected existing native SR state; check HOME and XDG_DATA_HOME')
     fd = os.open(data, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:

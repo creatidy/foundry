@@ -188,7 +188,8 @@ class LocalRuntimeTests(unittest.TestCase):
         old = self.root / '.foundry-sr'
         old.mkdir()
         new = self.root / '.foundry-runtimes' / runtime.INSTALL_REVISION
-        data = self.base / 'data/scarcity-router/server'
+        os.environ['XDG_DATA_HOME'] = 'relative'
+        data = self.base / 'home/.local/share/scarcity-router/server'
         data.mkdir(parents=True)
         db = data / 'server-state.sqlite3'
         db.write_bytes(b'original state')
@@ -199,6 +200,9 @@ class LocalRuntimeTests(unittest.TestCase):
             return path / '.venv', path, self.revision if path == old else runtime.INSTALL_REVISION
 
         with patch.object(runtime, 'verify', side_effect=verify), redirect_stdout(io.StringIO()):
+            with patch.dict(os.environ, HOME='relative'):
+                with self.assertRaisesRegex(ValueError, 'absolute HOME'):
+                    runtime.update()
             fd = os.open(data, os.O_DIRECTORY)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX)

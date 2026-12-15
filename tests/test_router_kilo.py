@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import router_kilo
+import local_model
 
 
 def compact(effort):
@@ -23,6 +24,29 @@ def compact(effort):
 
 
 class RouterKiloTests(unittest.TestCase):
+    def test_explicit_compact_summary_without_mi_uses_only_exact_local_target(self):
+        resource = {**local_model.TARGET, "resource_id": "custom-local"}
+        model = {"provider": "strata", "model": local_model.COMPACT, "variant": "unconfigured"}
+        decision = "rd-" + "a" * 32
+        target = {"resource": resource, "model": model}
+        reply = {"route": {"decision_id": decision, "target": target}}
+        completion = {"id": "request", "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+                      "x_scarcity_router": {"request_id": "request", "decision_id": decision}}
+        router = router_kilo.Router("http://127.0.0.1:8787", "synthetic", 4096, local_compact=True)
+        with patch.object(router, "post", side_effect=[reply, completion]) as post:
+            result = router.summarize({"title": "test"}, router.select())
+            self.assertIsNone(result["mi_selection"])
+            constraints = post.call_args_list[0].args[1]["requirement"]["hard_constraints"]
+            self.assertEqual(constraints["required_model"], {"provider": "strata", "model": local_model.COMPACT})
+            self.assertEqual(constraints["minimum_input_context_tokens"], 4096)
+            self.assertEqual(post.call_args.args[1]["model"],
+                             f"sr-pin:custom-local/strata/{local_model.COMPACT}/unconfigured@{decision}")
+        for obj, change in [(resource, {"entitlement": "paid"}), (resource, {"model": "other"}),
+                            (model, {"variant": "high"}), (target, {"reasoning_effort": "low"})]:
+            with self.subTest(change=change), patch.dict(obj, change), patch.object(router, "post", return_value=reply):
+                with self.assertRaises(router_kilo.WorkflowError):
+                    router.select()
+
     def test_projection_cannot_qualify_default_strata_for_mi(self):
         target = {"resource": {"resource_id": "strata-compact"},
                   "model": {"provider": "strata", "model": router_kilo.QWEN["qwen4-compact"],

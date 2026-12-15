@@ -67,8 +67,7 @@ does not authorize deploying or publishing pilot output.
 
 `make issue-work` runs one read-only Forgejo issue summary without Kilo or
 Console. Kernel admits the task, authorizes a single delivery, and retains
-the result as a local artifact. SR selects a target. Foundry asks SR to
-verify the client-bound MI selection projection, then requests execution of
+the result as a local artifact. SR selects a target. Foundry requests execution of
 the exact pin without fallbacks. A finished attempt is not semantic review or
 acceptance of the summary. Nothing is written back to Forgejo.
 
@@ -80,8 +79,23 @@ uv pip install --python "$HOME/.local/share/foundry-issue-runtime/bin/python" \
   'creatidy-kernel @ git+https://forgejo.creatidy.com/Creatidy/creatidy-kernel.git@76572ccf817f17e2ef95063536cf4a5357c62e32'
 ```
 
-Projection verification does not prove which publication is active or whether
-it applies to the selected target. Both `make mi-advice` and `make issue-work`
+For **local Compact without MI**, use the default route from `make setup-model`
+and a dedicated key scoped to that route. Set `FOUNDRY_SR_INFERENCE_KEY` privately.
+With the same Router running and the Kernel environment above:
+
+```sh
+FOUNDRY_KERNEL_PYTHON="$HOME/.local/share/foundry-issue-runtime/bin/python" \
+FOUNDRY_RUN_ISSUE=1 make issue-work MODEL=strata-compact ISSUE=https://forgejo.creatidy.com/Creatidy/foundry/issues/1
+```
+
+This authorizes one summary. SR enforces the registered limits and grants.
+Foundry accepts only the default local Compact target, never a paid fallback.
+`mi_selection: null` means Foundry did not request proof of MI participation.
+This mode does not disable Router policy or establish MI readiness.
+
+For **MI selection**, leave `MODEL` unset. Foundry requires SR to verify the
+client-bound projection. This does not prove which publication is active or whether
+it applies to the selected target. Both `make mi-advice` and default `make issue-work`
 reject Strata selections without explicit reasoning effort: the pinned SR cannot
 bind them to MI. Explicit effort alone is not sufficient. [MI #80](https://forgejo.creatidy.com/Creatidy/model-intelligence/issues/80#issuecomment-26393)
 found no applicable Compact input or output allowance. Do not run issue work

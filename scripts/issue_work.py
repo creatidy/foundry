@@ -120,6 +120,14 @@ class Router:
             model = target["model"]
             identity = (model["provider"], model["model"], model["variant"])
             effort = target.get("reasoning_effort")
+            # SR can retain a projection even for an unbound target. Its MI
+            # server accepts absent effort only for attested Ollama requests.
+            if identity[0] == "strata" and not effort:
+                raise WorkflowError(
+                    "Strata without explicit reasoning effort cannot match an SR MI binding. "
+                    "Use a scoped route with explicit effort and a verified matching publication; "
+                    "Compact evidence is missing (MI #80). No model call sent."
+                )
             utilization = reply["mi_utilization"]
             reference = utilization["identifier"]
             projection = {key: reply[key] for key in ("route", "decision", "mi_utilization")}

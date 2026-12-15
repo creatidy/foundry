@@ -94,7 +94,8 @@ def rehearsal(root, backend):
                         os.environ, {"FOUNDRY_SR_INFERENCE_KEY": client["api_key"]}, clear=True):
                     with patch.dict(os.environ, {"FOUNDRY_ROUTER_ORIGIN": origin}), contextlib.redirect_stdout(io.StringIO()) as advice:
                         assert router_kilo.main(["--advice"]) == 0
-                    assert "MI-backed SR advice (no inference): openai/gpt-6-sol" in advice.getvalue()
+                    assert "SR selection (no inference): openai/gpt-6-sol" in advice.getvalue()
+                    assert "Verified MI projection:" in advice.getvalue()
                     assert "gpt-6-sol" in router_kilo.catalog(origin, client["api_key"])
                     with contextlib.redirect_stdout(out):
                         assert issue_work.main(argv) == 0

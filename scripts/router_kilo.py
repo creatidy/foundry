@@ -129,12 +129,12 @@ def launch(kilo, root, origin, key, model, *, fixed=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--advice", action="store_true", help="Verify MI-backed SR selection without running a model")
+    action.add_argument("--advice", action="store_true", help="Verify the SR selection projection without running a model")
     action.add_argument("--strata-models", action="store_true", help="Check the two local Qwen variants without inference")
     parser.add_argument("--model", default=os.environ.get("MODEL"),
                         help="Exact logical model ID, or strata-compact for the fixed local resource")
     parser.add_argument("--minimum-context", type=int, default=os.environ.get("MINIMUM_CONTEXT") or "4096",
-                        help="Minimum context for MI-backed advice")
+                        help="Minimum context for SR selection")
     args = parser.parse_args(argv)
     try:
         if sys.platform != "linux":
@@ -165,9 +165,10 @@ def main(argv=None):
             raise WorkflowError("Set FOUNDRY_SR_INFERENCE_KEY or run from a private terminal to enter the key")
         if args.advice:
             result = Router(origin, key, args.minimum_context).select()
-            print(f"MI-backed SR advice (no inference): {result['model']} / {result['variant']}")
+            print(f"SR selection (no inference): {result['model']} / {result['variant']}")
             print(f"Target: {result['resource']}; minimum context requested: {args.minimum_context}")
-            print(f"Verified MI reference: {result['mi_selection']}")
+            print(f"Verified MI projection: {result['mi_selection']}")
+            print("This does not verify the active publication or its applicability to this target.")
             print("This recommendation is for a short text task, not a coding benchmark or a guarantee of tool support.")
             return 0
         # This explicit choice is for the registered, unconfigured resource,

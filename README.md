@@ -67,8 +67,8 @@ does not authorize deploying or publishing pilot output.
 
 `make issue-work` runs one read-only Forgejo issue summary without Kilo or
 Console. Kernel admits the task, authorizes a single delivery, and retains
-the result as a local artifact. SR selects a target using the active MI
-publication, verifies the client-bound MI selection projection, then executes
+the result as a local artifact. SR selects a target. Foundry asks SR to
+verify the client-bound MI selection projection, then requests execution of
 the exact pin without fallbacks. A finished attempt is not semantic review or
 acceptance of the summary. Nothing is written back to Forgejo.
 
@@ -79,6 +79,13 @@ uv venv --python 3.12 "$HOME/.local/share/foundry-issue-runtime"
 uv pip install --python "$HOME/.local/share/foundry-issue-runtime/bin/python" \
   'creatidy-kernel @ git+https://forgejo.creatidy.com/Creatidy/creatidy-kernel.git@76572ccf817f17e2ef95063536cf4a5357c62e32'
 ```
+
+Projection verification does not prove which publication is active or whether
+it applies to the selected target. Both `make mi-advice` and `make issue-work`
+reject Strata selections without explicit reasoning effort: the pinned SR cannot
+bind them to MI. Explicit effort alone is not sufficient. [MI #80](https://forgejo.creatidy.com/Creatidy/model-intelligence/issues/80#issuecomment-26393)
+found no applicable Compact input or output allowance. Do not run issue work
+on Compact using #60 or #62. Ordinary `make first-task` does not require MI.
 
 Use a provisioned SR with an [active matching MI publication](#opt-in-mi)
 and an eligible executor. Supply a dedicated `FOUNDRY_SR_INFERENCE_KEY` via a
@@ -273,7 +280,7 @@ Native `make start` also accepts `FOUNDRY_MI_DIR` and `FOUNDRY_MI_SHA256` togeth
 
 Managed `make install` includes SR's `mi` extra. Like Compose it pins MI `d65891668b7e79f7b666c021f02a1b4bf8c4ca9c`. Native installation checks Git origin, commit metadata and installed source files against the pinned package manifest. For a managed base-only Router with existing state, follow the offline `make update` procedure above even if SR is already current. This prepares a separate runtime directory, not another running Router. Legacy base-only startup still works without MI. Standalone interpreters remain operator-managed; their launcher checks availability only.
 
-Omitting both variables leaves native MI off. Startup does not create a cut, infer model bindings or fetch updates. Keep native and container trust documents separate because their publication paths differ. SR performs full activation validation; failure does not imply unchanged durable state. Neither installation nor `make setup-model` establishes MI readiness for Strata Compact: the [producer evidence gap](https://forgejo.creatidy.com/Creatidy/foundry/issues/44) requires a matching input limit and independently trusted publication, not #62 usage observations. Do not proceed to the Compact issue workflow on that evidence.
+Omitting both variables leaves native MI off. Startup does not create a cut, infer model bindings or fetch updates. Keep native and container trust documents separate because their publication paths differ. SR performs full activation validation; failure does not imply unchanged durable state. Neither installation nor `make setup-model` establishes MI readiness for Strata Compact: the [producer evidence gap](https://forgejo.creatidy.com/Creatidy/foundry/issues/44) requires a matching input or output allowance and independently trusted publication, not #62 usage observations. Do not proceed to the Compact issue workflow on that evidence.
 
 ## Repositories and ownership
 

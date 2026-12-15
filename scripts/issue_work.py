@@ -23,6 +23,7 @@ MAX_ISSUE_TEXT = 12_000
 TOKEN_PART = re.compile(r"[A-Za-z0-9._:-]{1,256}")
 DECISION_ID = re.compile(r"rd-[a-f0-9]{32}")
 MI_REF = re.compile(r"urn:mi:utilization:sha256:[a-f0-9]{64}")
+COMPACT = "qwen4-35b-a3b-custom-qwen4-35b-a3b-compact"
 KERNEL_REVISION = "76572ccf817f17e2ef95063536cf4a5357c62e32"
 KERNEL_URL = f"{FORGEJO}/Creatidy/creatidy-kernel.git"
 
@@ -97,21 +98,26 @@ def router_origin(url):
 
 
 class Router:
-    def __init__(self, origin, token, minimum_context):
+    def __init__(self, origin, token, minimum_context, *, local_compact=False):
         self.origin = router_origin(origin)
         self.token = token
         self.minimum_context = minimum_context
+        self.local_compact = local_compact
 
     def post(self, path, document, stage):
         return request_json(self.origin + path, token=self.token, document=document, stage=stage)
 
     def select(self):
+        constraints = {"minimum_input_context_tokens": self.minimum_context}
+        if self.local_compact:
+            constraints.update(required_model={"provider": "strata", "model": COMPACT},
+                               required_variant="unconfigured")
         reply = self.post("/v1/select", {"requirement": {
             "task_level": "L0", "capability_minima": {},
-            "hard_constraints": {"minimum_input_context_tokens": self.minimum_context}}}, "SR selection")
+            "hard_constraints": constraints}}, "SR selection")
         route = reply.get("route")
         if not isinstance(route, dict) or not route.get("target"):
-            raise WorkflowError("SR selected no target: check the client grant, model availability and MI context")
+            raise WorkflowError("SR selected no target: check the client grant, model availability and context limit")
         try:
             # Reuse SR's exact selection and canonical pin. Never retry with an unpinned alias.
             decision_id = route["decision_id"]
@@ -120,32 +126,42 @@ class Router:
             model = target["model"]
             identity = (model["provider"], model["model"], model["variant"])
             effort = target.get("reasoning_effort")
+            if (not DECISION_ID.fullmatch(decision_id) or not TOKEN_PART.fullmatch(resource)
+                    or not all(TOKEN_PART.fullmatch(part) and ":" not in part for part in identity)
+                    or effort is not None and not re.fullmatch(r"[a-z]+", effort)):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise WorkflowError("SR selection has no usable exact target") from None
+        effort_suffix = f"~{effort}" if effort else ""
+        selected = {"decision_id": decision_id, "resource": resource, "model": "/".join(identity[:2]),
+                    "variant": identity[2], "reasoning_effort": effort,
+                    "pin": f"sr-pin:{resource}/{'/'.join(identity)}{effort_suffix}@{decision_id}"}
+        if self.local_compact:
+            if (identity != ("strata", COMPACT, "unconfigured") or effort is not None
+                    or target["resource"] != {"resource_id": resource, "provider": "strata", "model": COMPACT,
+                                              "channel": "server_direct_http", "entitlement": "local_ungated"}):
+                raise WorkflowError("SR did not select the default local Strata Compact route; no model call sent")
+            return {**selected, "mi_selection": None}
+        try:
             # SR can retain a projection even for an unbound target. Its MI
             # server accepts absent effort only for attested Ollama requests.
             if identity[0] == "strata" and not effort:
                 raise WorkflowError(
                     "Strata without explicit reasoning effort cannot match an SR MI binding. "
-                    "Use a scoped route with explicit effort and a verified matching publication; "
-                    "Compact evidence is missing (MI #80). No model call sent."
+                    "For a local summary without MI use make issue-work MODEL=strata-compact. No model call sent."
                 )
             utilization = reply["mi_utilization"]
             reference = utilization["identifier"]
             projection = {key: reply[key] for key in ("route", "decision", "mi_utilization")}
             projection["projection"] = reply["mi_projection"]
-            if (not DECISION_ID.fullmatch(decision_id) or not TOKEN_PART.fullmatch(resource)
-                    or not all(TOKEN_PART.fullmatch(part) and ":" not in part for part in identity)
-                    or effort is not None and not re.fullmatch(r"[a-z]+", effort)
-                    or utilization["source"] != "model_intelligence"
+            if (utilization["source"] != "model_intelligence"
                     or utilization["version"] != "mi.utilization-working/1" or not MI_REF.fullmatch(reference)):
                 raise ValueError
         except (KeyError, TypeError, ValueError):
             raise WorkflowError("SR selection has no usable MI projection and exact target; activate a matching MI publication") from None
         if self.post("/v1/mi/verify-projection", projection, "SR MI verification").get("valid") is not True:
             raise WorkflowError("SR rejected the client-bound MI selection projection; no model call sent")
-        effort_suffix = f"~{effort}" if effort else ""
-        return {"decision_id": decision_id, "resource": resource, "model": "/".join(identity[:2]),
-                "variant": identity[2], "reasoning_effort": effort, "mi_selection": reference,
-                "pin": f"sr-pin:{resource}/{'/'.join(identity)}{effort_suffix}@{decision_id}"}
+        return {**selected, "mi_selection": reference}
 
     def summarize(self, issue, selected):
         prompt = ("Summarize this Forgejo issue. Give the reported problem and one next verification step. "
@@ -240,7 +256,10 @@ def main(argv=None):
         token = os.environ.get("FOUNDRY_SR_INFERENCE_KEY")
         if not token:
             raise WorkflowError("Supply a dedicated SR inference client key as FOUNDRY_SR_INFERENCE_KEY")
-        router = Router(args.router, token, args.minimum_context)
+        model = os.environ.get("MODEL", "")
+        if model not in ("", "strata-compact"):
+            raise WorkflowError("Use MODEL=strata-compact for local execution or unset MODEL for MI selection")
+        router = Router(args.router, token, args.minimum_context, local_compact=model == "strata-compact")
         parent = Path(args.work_dir or Path.home() / ".local/state/foundry-issue-work").absolute()
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = parent.lstat()

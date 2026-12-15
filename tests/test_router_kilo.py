@@ -23,6 +23,19 @@ def compact(effort):
 
 
 class RouterKiloTests(unittest.TestCase):
+    def test_projection_cannot_qualify_default_strata_for_mi(self):
+        target = {"resource": {"resource_id": "strata-compact"},
+                  "model": {"provider": "strata", "model": router_kilo.QWEN["qwen4-compact"],
+                            "variant": "unconfigured"}}
+        reply = {"route": {"decision_id": "rd-" + "a" * 32, "target": target}, "decision": {},
+                 "mi_projection": {"schema_version": 1, "request_id": "b" * 32},
+                 "mi_utilization": {"source": "model_intelligence", "version": "mi.utilization-working/1",
+                                    "identifier": "urn:mi:utilization:sha256:" + "c" * 64}}
+        router = router_kilo.Router("http://127.0.0.1:8787", "synthetic", 4096)
+        with patch.object(router, "post", side_effect=[reply, {"valid": True}]):
+            with self.assertRaisesRegex(router_kilo.WorkflowError, "explicit reasoning effort"):
+                router.select()
+
     def test_fixed_effort_refresh_uses_only_current_selection_and_its_limits(self):
         high, off = compact("high"), compact("none")
         high["effective_output_limit_tokens"] = 512
